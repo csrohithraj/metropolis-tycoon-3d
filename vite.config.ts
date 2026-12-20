@@ -1,7 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: mode === 'github-pages'
+    ? '/metropolis-tycoon-3d/'
+    : '/',
   plugins: [react()],
   build: {
     outDir: 'dist',
@@ -12,7 +15,10 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('node_modules/three')) return 'three';
           if (id.includes('node_modules/@react-three')) return 'r3f';
-          if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) return 'react';
+          if (
+            id.includes('node_modules/react-dom') ||
+            id.includes('node_modules/react/')
+          ) return 'react';
         },
       },
     },
@@ -21,4 +27,4 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
   },
-});
+}));
