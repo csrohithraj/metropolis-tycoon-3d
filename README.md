@@ -111,18 +111,20 @@ The production build is output to `dist/`.
 
 ---
 
-## Deployment (Netlify)
+## Deployment (GitHub Pages)
 
-This repository includes both [netlify.toml](netlify.toml) and `public/_redirects` for zero-config static hosting and SPA refresh safety.
+This repository is configured to build and deploy automatically to **GitHub Pages** via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) whenever changes are pushed to `main`.
 
-| Setting | Value |
-| :--- | :--- |
-| **Build command** | `npm run build` |
-| **Publish directory** | `dist` |
+- **Vite base path:** `/metropolis-tycoon-3d/`
+- **Workflow triggers:** Push to `main` or manual `workflow_dispatch`
+- **Build & publish:** Runs `npm ci`, `npm run typecheck`, `npm run build`, and deploys `dist/` using official GitHub Pages actions.
 
-1. Push the repository to GitHub.
-2. In Netlify, choose **Add new site → Import an existing project** and select `csrohithraj/metropolis-tycoon-3d`.
-3. Confirm the build command (`npm run build`) and publish directory (`dist`), then click **Deploy site**.
+### First-Time Repository Setup
+1. Push the `main` branch to `https://github.com/csrohithraj/metropolis-tycoon-3d`.
+2. In GitHub, open **Settings → Pages**.
+3. Under **Build and deployment → Source**, select **GitHub Actions**.
+4. Wait for the **Deploy to GitHub Pages** workflow in the **Actions** tab to complete.
+5. Open the live site: `https://csrohithraj.github.io/metropolis-tycoon-3d/`
 
 ---
 

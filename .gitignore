@@ -29,9 +29,6 @@ lerna-debug.log*
 .env.*
 !.env.example
 
-# Netlify
-.netlify/
-
 # Testing / Coverage
 coverage/
 .nyc_output/
