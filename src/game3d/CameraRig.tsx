@@ -3,54 +3,79 @@ import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import { ScreenMode, ToolMode } from '../types/game';
 import { WORLD_HALF } from '../data/constants';
+import { CameraPreset, PlacedEntity, ScreenMode, ToolMode } from '../types/game';
+import { gridToWorld } from '../systems/grid';
 
 interface CameraRigProps {
   screen: ScreenMode;
   toolMode: ToolMode;
+  cameraPreset: CameraPreset;
+  presetTrigger: number;
   resetTrigger: number;
+  selectedEntity: PlacedEntity | null;
+  followPoseRef: React.MutableRefObject<{ pos: THREE.Vector3; dir: THREE.Vector3 } | null>;
 }
 
-const DEFAULT_POS = new THREE.Vector3(24, 24, 28);
-const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
+const AERIAL_POS = new THREE.Vector3(28, 30, 34);
+const AERIAL_TARGET = new THREE.Vector3(0, 0, 0);
 
-export const CameraRig: React.FC<CameraRigProps> = ({ screen, toolMode, resetTrigger }) => {
+export const CameraRig: React.FC<CameraRigProps> = ({
+  screen,
+  toolMode,
+  cameraPreset,
+  presetTrigger,
+  resetTrigger,
+  selectedEntity,
+  followPoseRef,
+}) => {
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const { camera } = useThree();
   const keysRef = useRef<Set<string>>(new Set());
-  const resettingRef = useRef(false);
+  const desiredPosRef = useRef<THREE.Vector3 | null>(null);
+  const desiredTargetRef = useRef<THREE.Vector3 | null>(null);
   const forwardRef = useRef(new THREE.Vector3());
   const rightRef = useRef(new THREE.Vector3());
   const moveRef = useRef(new THREE.Vector3());
 
-  // Reset camera when trigger increments
   useEffect(() => {
-    if (resetTrigger > 0) {
-      resettingRef.current = true;
+    if (resetTrigger > 0 || screen === 'playing') {
+      desiredPosRef.current = AERIAL_POS.clone();
+      desiredTargetRef.current = AERIAL_TARGET.clone();
     }
-  }, [resetTrigger]);
+  }, [resetTrigger, screen]);
 
-  // Smooth jump to play camera when entering gameplay
   useEffect(() => {
-    if (screen === 'playing') {
-      resettingRef.current = true;
+    if (presetTrigger === 0 || screen !== 'playing') return;
+    if (cameraPreset === 'aerial') {
+      desiredPosRef.current = new THREE.Vector3(28, 34, 38);
+      desiredTargetRef.current = new THREE.Vector3(0, 0, 0);
+    } else if (cameraPreset === 'district') {
+      desiredPosRef.current = new THREE.Vector3(14, 15, 18);
+      desiredTargetRef.current = new THREE.Vector3(0, 1, 0);
+    } else if (cameraPreset === 'street') {
+      desiredPosRef.current = new THREE.Vector3(6, 3.8, 12);
+      desiredTargetRef.current = new THREE.Vector3(0, 1.5, 0);
+    } else if (cameraPreset === 'focus' && selectedEntity) {
+      const [wx, , wz] = gridToWorld(selectedEntity.gx, selectedEntity.gz);
+      desiredPosRef.current = new THREE.Vector3(wx + 9, 8.5, wz + 11);
+      desiredTargetRef.current = new THREE.Vector3(wx, 1.5, wz);
     }
-  }, [screen]);
+  }, [cameraPreset, presetTrigger, screen, selectedEntity]);
 
-  // WASD / Arrow keyboard panning
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+        return;
+      }
       const k = e.key.toLowerCase();
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
         keysRef.current.add(k);
-        resettingRef.current = false;
+        desiredPosRef.current = null;
+        desiredTargetRef.current = null;
       }
     };
-    const onKeyUp = (e: KeyboardEvent) => {
-      keysRef.current.delete(e.key.toLowerCase());
-    };
+    const onKeyUp = (e: KeyboardEvent) => keysRef.current.delete(e.key.toLowerCase());
     const onBlur = () => keysRef.current.clear();
 
     window.addEventListener('keydown', onKeyDown);
@@ -67,34 +92,57 @@ export const CameraRig: React.FC<CameraRigProps> = ({ screen, toolMode, resetTri
     const controls = controlsRef.current;
     if (!controls) return;
 
-    // Gentle cinematic showcase orbit on the Main Menu
+    // Cinematic Menu Orbit over showcase metropolis
     if (screen === 'menu') {
-      const t = clock.elapsedTime * 0.14;
-      const radius = 34;
-      camera.position.x = Math.cos(t) * radius;
-      camera.position.z = Math.sin(t) * radius;
-      camera.position.y = 20 + Math.sin(t * 0.7) * 2.5;
-      controls.target.set(0, 1.5, 0);
+      const t = clock.elapsedTime * 0.13;
+      const r = 34;
+      camera.position.set(Math.cos(t) * r, 19 + Math.sin(t * 0.65) * 3.5, Math.sin(t) * r);
+      controls.target.set(0, 2.2, 0);
       controls.update();
       return;
     }
 
-    if (resettingRef.current) {
-      const alpha = Math.min(1, delta * 5.5);
-      camera.position.lerp(DEFAULT_POS, alpha);
-      controls.target.lerp(DEFAULT_TARGET, alpha);
+    // In-game Cinematic Orbit preset
+    if (cameraPreset === 'cinematic') {
+      const t = clock.elapsedTime * 0.18;
+      const r = 32;
+      camera.position.lerp(
+        new THREE.Vector3(Math.cos(t) * r, 16 + Math.sin(t * 0.8) * 3, Math.sin(t) * r),
+        Math.min(1, delta * 2.5)
+      );
+      controls.target.lerp(new THREE.Vector3(0, 2, 0), Math.min(1, delta * 2.5));
+      controls.update();
+      return;
+    }
+
+    // Vehicle Follow Camera
+    if (cameraPreset === 'follow' && followPoseRef.current) {
+      const { pos, dir } = followPoseRef.current;
+      const behind = pos.clone().sub(dir.clone().multiplyScalar(5.5)).add(new THREE.Vector3(0, 3.2, 0));
+      camera.position.lerp(behind, Math.min(1, delta * 4.5));
+      controls.target.lerp(pos, Math.min(1, delta * 6));
+      controls.update();
+      return;
+    }
+
+    // Smooth camera preset / reset glide
+    if (desiredPosRef.current && desiredTargetRef.current) {
+      const a = Math.min(1, delta * 5.2);
+      camera.position.lerp(desiredPosRef.current, a);
+      controls.target.lerp(desiredTargetRef.current, a);
       if (
-        camera.position.distanceTo(DEFAULT_POS) < 0.25 &&
-        controls.target.distanceTo(DEFAULT_TARGET) < 0.15
+        camera.position.distanceTo(desiredPosRef.current) < 0.25 &&
+        controls.target.distanceTo(desiredTargetRef.current) < 0.2
       ) {
-        resettingRef.current = false;
+        desiredPosRef.current = null;
+        desiredTargetRef.current = null;
       }
     }
 
-    // Keyboard pan
+    // Keyboard WASD / Arrow pan
     const keys = keysRef.current;
     if (keys.size > 0) {
-      const speed = 26 * delta;
+      const speed = 34 * delta;
       forwardRef.current.set(0, 0, -1).applyQuaternion(camera.quaternion);
       forwardRef.current.y = 0;
       forwardRef.current.normalize();
@@ -115,15 +163,14 @@ export const CameraRig: React.FC<CameraRigProps> = ({ screen, toolMode, resetTri
       }
     }
 
-    // Clamp pan target inside reasonable bounds around the city
-    const limit = WORLD_HALF + 8;
-    const clampedX = THREE.MathUtils.clamp(controls.target.x, -limit, limit);
-    const clampedZ = THREE.MathUtils.clamp(controls.target.z, -limit, limit);
-    const dx = clampedX - controls.target.x;
-    const dz = clampedZ - controls.target.z;
+    const limit = WORLD_HALF + 16;
+    const cx = THREE.MathUtils.clamp(controls.target.x, -limit, limit);
+    const cz = THREE.MathUtils.clamp(controls.target.z, -limit, limit);
+    const dx = cx - controls.target.x;
+    const dz = cz - controls.target.z;
     if (dx !== 0 || dz !== 0) {
-      controls.target.x = clampedX;
-      controls.target.z = clampedZ;
+      controls.target.x = cx;
+      controls.target.z = cz;
       camera.position.x += dx;
       camera.position.z += dz;
     }
@@ -131,36 +178,35 @@ export const CameraRig: React.FC<CameraRigProps> = ({ screen, toolMode, resetTri
     controls.update();
   });
 
-  // In build/bulldoze mode, keep LEFT click strictly for placing/removing while RIGHT drag orbits & MIDDLE drag pans.
-  // In select mode, LEFT drag orbits cleanly without interfering with building clicks (click vs drag guarded).
-  const mouseButtons =
-    toolMode === 'select'
-      ? {
-          LEFT: THREE.MOUSE.ROTATE,
-          MIDDLE: THREE.MOUSE.PAN,
-          RIGHT: THREE.MOUSE.PAN,
-        }
-      : {
-          LEFT: undefined as unknown as THREE.MOUSE,
-          MIDDLE: THREE.MOUSE.PAN,
-          RIGHT: THREE.MOUSE.ROTATE,
-        };
+  const interactiveTool = toolMode !== 'select';
+  const mouseButtons = interactiveTool
+    ? {
+        LEFT: undefined as unknown as THREE.MOUSE,
+        MIDDLE: THREE.MOUSE.PAN,
+        RIGHT: THREE.MOUSE.ROTATE,
+      }
+    : {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.PAN,
+        RIGHT: THREE.MOUSE.PAN,
+      };
 
   return (
     <OrbitControls
       ref={controlsRef}
       makeDefault
-      enabled={screen === 'playing'}
+      enabled={screen === 'playing' && cameraPreset !== 'cinematic'}
       enableDamping
       dampingFactor={0.08}
-      minDistance={10}
-      maxDistance={68}
-      minPolarAngle={0.28}
-      maxPolarAngle={Math.PI / 2 - 0.14}
+      minDistance={6}
+      maxDistance={105}
+      minPolarAngle={0.22}
+      maxPolarAngle={Math.PI / 2 - 0.1}
       screenSpacePanning={false}
       mouseButtons={mouseButtons}
       onStart={() => {
-        resettingRef.current = false;
+        desiredPosRef.current = null;
+        desiredTargetRef.current = null;
       }}
     />
   );

@@ -1,236 +1,306 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
-import { GRID_SIZE, TILE_SIZE, WORLD_HALF } from '../data/constants';
+import { WORLD_HALF } from '../data/constants';
+import {
+  WATER_LEVEL,
+  generateWorldNatureProps,
+  sampleTerrainWorld,
+} from '../systems/terrain';
+import { getSeasonFoliagePalette } from '../systems/weather';
+import { MapId, QualityLevel, SeasonKind } from '../types/game';
 import { computeNightFactor, getSharedTextures } from './textures';
 
 interface TerrainProps {
+  mapId: MapId;
   timeOfDay: number;
+  season: SeasonKind;
+  quality: QualityLevel;
 }
 
-const BOARD_SIZE = GRID_SIZE * TILE_SIZE; // 48
+const TERRAIN_SPAN = 188;
+const TERRAIN_SEGMENTS = 84;
 
-export const Terrain: React.FC<TerrainProps> = ({ timeOfDay }) => {
+export const Terrain: React.FC<TerrainProps> = ({ mapId, timeOfDay, season, quality }) => {
   const waterRef = useRef<THREE.Mesh>(null);
+  const pineRef = useRef<THREE.InstancedMesh>(null);
+  const trunkRef = useRef<THREE.InstancedMesh>(null);
+  const leafRef = useRef<THREE.InstancedMesh>(null);
+  const rockRef = useRef<THREE.InstancedMesh>(null);
   const nightFactor = computeNightFactor(timeOfDay);
   const textures = useMemo(() => getSharedTextures(), []);
 
-  // Perimeter decorative pine trees outside the buildable grid
-  const borderTrees = useMemo(() => {
-    const arr: Array<{ x: number; z: number; h: number; s: number; shade: string }> = [];
-    const shades = ['#2d6a4f', '#40916c', '#1b4332', '#3a7d44'];
-    const rng = (n: number) => {
-      const v = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-      return v - Math.floor(v);
-    };
+  // Build sculpted vertex-colored terrain geometry directly from pure map heightfield
+  const terrainGeometry = useMemo(() => {
+    const geo = new THREE.PlaneGeometry(TERRAIN_SPAN, TERRAIN_SPAN, TERRAIN_SEGMENTS, TERRAIN_SEGMENTS);
+    geo.rotateX(-Math.PI / 2);
 
-    for (let i = 0; i < 64; i++) {
-      const side = i % 4;
-      const along = -WORLD_HALF - 1.5 + rng(i * 3 + 1) * (BOARD_SIZE + 3);
-      const offset = WORLD_HALF + 2.2 + rng(i * 3 + 2) * 3.6;
-      // Leave space for the southern highway bridge
-      if (side === 1 && Math.abs(along) < 4.5) continue;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
 
-      let x = 0;
-      let z = 0;
-      if (side === 0) {
-        x = along;
-        z = -offset;
-      } else if (side === 1) {
-        x = along;
-        z = offset;
-      } else if (side === 2) {
-        x = -offset;
-        z = along;
+    const grassLow = new THREE.Color(season === 'autumn' ? '#8ea055' : season === 'winter' ? '#95a5a0' : '#589c52');
+    const grassHigh = new THREE.Color(season === 'autumn' ? '#a59e50' : season === 'winter' ? '#a6b5b0' : '#6db05e');
+    const sandColor = new THREE.Color('#d2c097');
+    const seaFloor = new THREE.Color('#3d6a78');
+    const hillColor = new THREE.Color(season === 'winter' ? '#8a999a' : '#4a7a53');
+    const rockColor = new THREE.Color(season === 'winter' ? '#cbd5e1' : '#7a807d');
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i);
+      const wz = pos.getZ(i);
+      const sample = sampleTerrainWorld(wx, wz, mapId);
+      pos.setY(i, sample.height);
+
+      if (sample.isWater) {
+        c.copy(seaFloor).lerp(sandColor, Math.max(0, (sample.height + 1.4) / 1.1) * 0.4);
+      } else if (sample.isBeach) {
+        c.copy(sandColor);
+      } else if (sample.height > 3.8) {
+        c.copy(rockColor);
+      } else if (sample.height > 1.8) {
+        c.copy(hillColor).lerp(rockColor, Math.min(1, (sample.height - 1.8) / 2.6) * 0.5);
       } else {
-        x = offset;
-        z = along;
+        c.copy(grassLow).lerp(grassHigh, Math.min(1, Math.max(0, sample.height / 1.6)));
       }
-      arr.push({
-        x,
-        z,
-        h: 1.5 + rng(i * 5 + 3) * 1.6,
-        s: 0.75 + rng(i * 7 + 4) * 0.65,
-        shade: shades[i % shades.length],
-      });
-    }
-    return arr;
-  }, []);
 
-  // Distant surrounding mountain hills for horizon framing
-  const hills = useMemo(
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    return geo;
+  }, [mapId, season]);
+
+  const natureProps = useMemo(() => generateWorldNatureProps(mapId), [mapId]);
+  const foliagePalette = useMemo(() => getSeasonFoliagePalette(season), [season]);
+
+  const pines = useMemo(() => natureProps.filter((p) => p.kind === 'pine'), [natureProps]);
+  const broads = useMemo(() => natureProps.filter((p) => p.kind === 'broadleaf'), [natureProps]);
+  const rocks = useMemo(() => natureProps.filter((p) => p.kind === 'rock'), [natureProps]);
+
+  // Populate instanced nature meshes (hundreds of trees & boulders in 4 draw calls!)
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const qualityMult = quality === 'low' ? 0.55 : quality === 'medium' ? 0.8 : 1;
+
+    if (pineRef.current && trunkRef.current) {
+      const pCount = Math.floor(pines.length * qualityMult);
+      for (let i = 0; i < pCount; i++) {
+        const p = pines[i];
+        dummy.position.set(p.x, p.y + 1.35 * p.scale, p.z);
+        dummy.rotation.set(0, p.rotY, 0);
+        dummy.scale.set(p.scale, p.scale * 1.15, p.scale);
+        dummy.updateMatrix();
+        pineRef.current.setMatrixAt(i, dummy.matrix);
+        color.set(foliagePalette[p.colorVariant % foliagePalette.length]);
+        pineRef.current.setColorAt(i, color);
+      }
+      pineRef.current.count = pCount;
+      pineRef.current.instanceMatrix.needsUpdate = true;
+      if (pineRef.current.instanceColor) pineRef.current.instanceColor.needsUpdate = true;
+
+      const tCount = Math.floor((pines.length + broads.length) * qualityMult);
+      let idx = 0;
+      for (let i = 0; i < pCount; i++) {
+        const p = pines[i];
+        dummy.position.set(p.x, p.y + 0.45 * p.scale, p.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(p.scale, p.scale, p.scale);
+        dummy.updateMatrix();
+        trunkRef.current.setMatrixAt(idx++, dummy.matrix);
+      }
+      const bCount = Math.floor(broads.length * qualityMult);
+      for (let i = 0; i < bCount; i++) {
+        const b = broads[i];
+        dummy.position.set(b.x, b.y + 0.48 * b.scale, b.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(b.scale, b.scale, b.scale);
+        dummy.updateMatrix();
+        trunkRef.current.setMatrixAt(idx++, dummy.matrix);
+      }
+      trunkRef.current.count = Math.min(idx, tCount);
+      trunkRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    if (leafRef.current) {
+      const bCount = Math.floor(broads.length * qualityMult);
+      for (let i = 0; i < bCount; i++) {
+        const b = broads[i];
+        dummy.position.set(b.x, b.y + 1.25 * b.scale, b.z);
+        dummy.rotation.set(0, b.rotY, 0);
+        dummy.scale.set(b.scale, b.scale * 0.9, b.scale);
+        dummy.updateMatrix();
+        leafRef.current.setMatrixAt(i, dummy.matrix);
+        color.set(foliagePalette[(b.colorVariant + 1) % foliagePalette.length]);
+        leafRef.current.setColorAt(i, color);
+      }
+      leafRef.current.count = bCount;
+      leafRef.current.instanceMatrix.needsUpdate = true;
+      if (leafRef.current.instanceColor) leafRef.current.instanceColor.needsUpdate = true;
+    }
+
+    if (rockRef.current) {
+      const rCount = Math.floor(rocks.length * qualityMult);
+      for (let i = 0; i < rCount; i++) {
+        const r = rocks[i];
+        dummy.position.set(r.x, r.y + 0.25 * r.scale, r.z);
+        dummy.rotation.set(0.2 * i, r.rotY, 0.1 * i);
+        dummy.scale.set(r.scale * 1.4, r.scale * 0.85, r.scale * 1.15);
+        dummy.updateMatrix();
+        rockRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      rockRef.current.count = rCount;
+      rockRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [pines, broads, rocks, foliagePalette, quality]);
+
+  // Distant coastal mountains framing horizon
+  const mountains = useMemo(
     () =>
-      Array.from({ length: 18 }, (_, i) => {
-        const angle = (i / 18) * Math.PI * 2;
-        const r = 68 + ((i * 13) % 24);
-        const radius = 14 + ((i * 7) % 10);
-        const height = 8 + ((i * 11) % 14);
+      Array.from({ length: 24 }, (_, i) => {
+        const angle = (i / 24) * Math.PI * 2;
+        const r = 112 + ((i * 19) % 34);
         return {
           x: Math.cos(angle) * r,
           z: Math.sin(angle) * r,
-          radius,
-          height,
-          color: i % 2 === 0 ? '#4d7c5c' : '#3d6952',
+          rad: 22 + ((i * 9) % 16),
+          h: 16 + ((i * 13) % 24),
+          color: i % 2 === 0 ? '#4d6f61' : '#3d5c54',
         };
       }),
     []
   );
 
-  // Distant skyline silhouette across the bay (north-west & north-east)
+  // Distant skyline silhouette across the bay
   const distantTowers = useMemo(
     () =>
-      Array.from({ length: 16 }, (_, i) => {
-        const angle = -Math.PI * 0.85 + (i / 15) * Math.PI * 0.7;
-        const dist = 78 + (i % 3) * 5;
+      Array.from({ length: 22 }, (_, i) => {
+        const angle = -Math.PI * 0.88 + (i / 21) * Math.PI * 0.78;
+        const dist = 122 + (i % 3) * 6;
         return {
           x: Math.cos(angle) * dist,
           z: Math.sin(angle) * dist,
-          w: 3.5 + (i % 4) * 1.4,
-          d: 3.5 + ((i + 1) % 3) * 1.5,
-          h: 9 + ((i * 9) % 18),
+          w: 4 + (i % 4) * 1.6,
+          d: 4 + ((i + 1) % 3) * 1.5,
+          h: 14 + ((i * 11) % 24),
         };
       }),
     []
   );
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, delta) => {
+    textures.waterBump.offset.x = (textures.waterBump.offset.x + delta * 0.015) % 1;
+    textures.waterBump.offset.y = (textures.waterBump.offset.y + delta * 0.008) % 1;
     if (waterRef.current) {
-      waterRef.current.position.y = -1.35 + Math.sin(clock.elapsedTime * 0.8) * 0.06;
+      waterRef.current.position.y = WATER_LEVEL + Math.sin(clock.elapsedTime * 0.7) * 0.04;
     }
   });
 
-  const waterColor = nightFactor > 0.5 ? '#0f2d4c' : '#2589bd';
+  const waterColor = nightFactor > 0.5 ? '#0d2c4a' : mapId === 'twin_rivers' ? '#1e88b5' : '#1b7fb2';
 
   return (
     <group>
-      {/* Main buildable island grass surface */}
-      <mesh receiveShadow position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[BOARD_SIZE, BOARD_SIZE]} />
-        <meshStandardMaterial map={textures.grass} roughness={0.94} metalness={0.02} />
+      {/* Main sculpted heightfield world */}
+      <mesh receiveShadow geometry={terrainGeometry}>
+        <meshStandardMaterial
+          map={textures.grass}
+          vertexColors
+          roughness={0.93}
+          metalness={0.02}
+        />
       </mesh>
 
-      {/* Outer meadow apron framing the buildable grid */}
-      <mesh receiveShadow position={[0, -0.08, 0]}>
-        <boxGeometry args={[BOARD_SIZE + 14, 0.25, BOARD_SIZE + 14]} />
-        <meshStandardMaterial color="#4f8846" roughness={0.95} />
-      </mesh>
-
-      {/* Crisp stone/earth island foundation skirt */}
-      <mesh receiveShadow position={[0, -0.95, 0]}>
-        <boxGeometry args={[BOARD_SIZE + 15.2, 1.55, BOARD_SIZE + 15.2]} />
-        <meshStandardMaterial color="#8b7d6b" roughness={0.95} />
-      </mesh>
-
-      {/* Sandy coastal rim right at water level */}
-      <mesh receiveShadow position={[0, -1.45, 0]}>
-        <boxGeometry args={[BOARD_SIZE + 18, 0.55, BOARD_SIZE + 18]} />
-        <meshStandardMaterial color="#cbb994" roughness={0.95} />
-      </mesh>
-
-      {/* Subtle border curb framing the exact buildable 24x24 zone */}
-      <group>
-        {[
-          { p: [0, 0.03, -WORLD_HALF - 0.15], s: [BOARD_SIZE + 0.6, 0.08, 0.3] },
-          { p: [0, 0.03, WORLD_HALF + 0.15], s: [BOARD_SIZE + 0.6, 0.08, 0.3] },
-          { p: [-WORLD_HALF - 0.15, 0.03, 0], s: [0.3, 0.08, BOARD_SIZE + 0.6] },
-          { p: [WORLD_HALF + 0.15, 0.03, 0], s: [0.3, 0.08, BOARD_SIZE + 0.6] },
-        ].map((edge, idx) => (
-          <mesh key={idx} position={edge.p as [number, number, number]} receiveShadow>
-            <boxGeometry args={edge.s as [number, number, number]} />
-            <meshStandardMaterial color="#b4c0a8" roughness={0.85} />
-          </mesh>
-        ))}
-      </group>
-
-      {/* Scenic Southern Approach Highway Bridge */}
-      <group position={[0, 0, WORLD_HALF + 14]}>
-        {/* Bridge deck */}
-        <mesh receiveShadow castShadow position={[0, -0.02, 0]}>
-          <boxGeometry args={[3.4, 0.28, 28]} />
-          <meshStandardMaterial color="#3b4252" roughness={0.88} />
+      {/* Regional incoming Southern Highway Bridge */}
+      <group position={[0, 0.2, WORLD_HALF + 20]}>
+        <mesh receiveShadow castShadow position={[0, 0, 0]}>
+          <boxGeometry args={[4.4, 0.34, 42]} />
+          <meshStandardMaterial map={textures.asphalt} color="#343d4b" roughness={0.88} />
         </mesh>
-        {/* Bridge sidewalks */}
-        <mesh receiveShadow position={[-1.9, 0.06, 0]}>
-          <boxGeometry args={[0.45, 0.34, 28]} />
-          <meshStandardMaterial color="#cbd5e1" roughness={0.8} />
+        <mesh position={[-2.35, 0.16, 0]}>
+          <boxGeometry args={[0.35, 0.52, 42]} />
+          <meshStandardMaterial color="#cbd5e1" roughness={0.78} />
         </mesh>
-        <mesh receiveShadow position={[1.9, 0.06, 0]}>
-          <boxGeometry args={[0.45, 0.34, 28]} />
-          <meshStandardMaterial color="#cbd5e1" roughness={0.8} />
+        <mesh position={[2.35, 0.16, 0]}>
+          <boxGeometry args={[0.35, 0.52, 42]} />
+          <meshStandardMaterial color="#cbd5e1" roughness={0.78} />
         </mesh>
-        {/* Dashed yellow highway centerlines */}
-        {Array.from({ length: 10 }, (_, i) => (
-          <mesh key={i} position={[0, 0.13, -12 + i * 2.6]}>
+        {Array.from({ length: 14 }, (_, i) => (
+          <mesh key={i} position={[0, 0.19, -18 + i * 2.8]}>
             <boxGeometry args={[0.14, 0.02, 1.3]} />
             <meshBasicMaterial color="#fbbf24" />
           </mesh>
         ))}
-        {/* Bridge piers into the bay */}
-        {[-5, 4, 13].map((pz) => (
-          <group key={pz} position={[0, -1.2, pz]}>
-            <mesh position={[-1.3, 0, 0]}>
-              <boxGeometry args={[0.6, 2.2, 0.8]} />
-              <meshStandardMaterial color="#94a3b8" roughness={0.9} />
+        {[-12, -2, 8, 18].map((pz) => (
+          <group key={pz} position={[0, -1.6, pz]}>
+            <mesh position={[-1.5, 0, 0]}>
+              <boxGeometry args={[0.65, 3.2, 0.9]} />
+              <meshStandardMaterial color="#94a3b8" roughness={0.85} />
             </mesh>
-            <mesh position={[1.3, 0, 0]}>
-              <boxGeometry args={[0.6, 2.2, 0.8]} />
-              <meshStandardMaterial color="#94a3b8" roughness={0.9} />
+            <mesh position={[1.5, 0, 0]}>
+              <boxGeometry args={[0.65, 3.2, 0.9]} />
+              <meshStandardMaterial color="#94a3b8" roughness={0.85} />
             </mesh>
           </group>
         ))}
       </group>
 
-      {/* Shimmering surrounding bay/water */}
-      <mesh ref={waterRef} receiveShadow position={[0, -1.35, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[360, 360]} />
+      {/* Animated reflective bay / river water */}
+      <mesh ref={waterRef} receiveShadow position={[0, WATER_LEVEL, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[420, 420]} />
         <meshStandardMaterial
           color={waterColor}
-          roughness={0.22}
-          metalness={0.25}
+          bumpMap={textures.waterBump}
+          bumpScale={0.04}
+          roughness={nightFactor > 0.5 ? 0.16 : 0.22}
+          metalness={0.32}
           transparent
-          opacity={0.92}
+          opacity={0.88}
         />
       </mesh>
 
-      {/* Perimeter pine trees */}
-      {borderTrees.map((t, idx) => (
-        <group key={idx} position={[t.x, 0.04, t.z]} scale={t.s}>
-          <mesh castShadow position={[0, t.h * 0.25, 0]}>
-            <cylinderGeometry args={[0.1, 0.14, t.h * 0.5, 6]} />
-            <meshStandardMaterial color="#6b4423" roughness={0.95} />
-          </mesh>
-          <mesh castShadow position={[0, t.h * 0.65, 0]}>
-            <coneGeometry args={[0.72, t.h * 0.9, 7]} />
-            <meshStandardMaterial color={t.shade} roughness={0.85} />
-          </mesh>
-          <mesh castShadow position={[0, t.h * 1.05, 0]}>
-            <coneGeometry args={[0.48, t.h * 0.68, 7]} />
-            <meshStandardMaterial color={t.shade} roughness={0.85} />
-          </mesh>
-        </group>
-      ))}
+      {/* Instanced forests & rocks */}
+      <instancedMesh ref={trunkRef} args={[undefined, undefined, natureProps.length]} castShadow={quality !== 'low'}>
+        <cylinderGeometry args={[0.1, 0.15, 0.9, 6]} />
+        <meshStandardMaterial color="#6b4423" roughness={0.95} />
+      </instancedMesh>
+      <instancedMesh ref={pineRef} args={[undefined, undefined, pines.length]} castShadow={quality !== 'low'}>
+        <coneGeometry args={[0.76, 2.2, 7]} />
+        <meshStandardMaterial roughness={0.88} />
+      </instancedMesh>
+      <instancedMesh ref={leafRef} args={[undefined, undefined, broads.length]} castShadow={quality !== 'low'}>
+        <dodecahedronGeometry args={[0.74, 0]} />
+        <meshStandardMaterial roughness={0.86} />
+      </instancedMesh>
+      <instancedMesh ref={rockRef} args={[undefined, undefined, rocks.length]}>
+        <dodecahedronGeometry args={[0.65, 0]} />
+        <meshStandardMaterial color="#7b848c" roughness={0.92} flatShading />
+      </instancedMesh>
 
-      {/* Surrounding low-poly hills */}
-      {hills.map((h, i) => (
-        <mesh key={i} position={[h.x, -1.8, h.z]}>
-          <coneGeometry args={[h.radius, h.height, 7]} />
+      {/* Horizon mountains */}
+      {mountains.map((m, i) => (
+        <mesh key={i} position={[m.x, m.h * 0.35 - 2.6, m.z]}>
+          <coneGeometry args={[m.rad, m.h, 7]} />
           <meshStandardMaterial
-            color={nightFactor > 0.5 ? '#203630' : h.color}
+            color={nightFactor > 0.5 ? '#1b2c36' : m.color}
             roughness={0.98}
             flatShading
           />
         </mesh>
       ))}
 
-      {/* Distant bay skyline silhouette */}
+      {/* Distant across-the-bay skyline */}
       {distantTowers.map((b, i) => (
-        <mesh key={i} position={[b.x, b.h / 2 - 1.8, b.z]}>
+        <mesh key={i} position={[b.x, b.h / 2 - 2.2, b.z]}>
           <boxGeometry args={[b.w, b.h, b.d]} />
           <meshStandardMaterial
-            color={nightFactor > 0.5 ? '#1c2a42' : '#7b93ad'}
-            emissive={nightFactor > 0.5 ? '#334c70' : '#000000'}
-            emissiveIntensity={nightFactor * 0.45}
-            roughness={0.8}
+            color={nightFactor > 0.5 ? '#1a2740' : '#7b93ad'}
+            emissive={nightFactor > 0.5 ? '#3b5780' : '#000000'}
+            emissiveIntensity={nightFactor * 0.55}
+            roughness={0.78}
           />
         </mesh>
       ))}

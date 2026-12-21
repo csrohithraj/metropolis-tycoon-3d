@@ -2,9 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig(({ mode }) => ({
-  base: mode === 'github-pages'
-    ? '/metropolis-tycoon-3d/'
-    : '/',
+  base: mode === 'github-pages' ? '/metropolis-tycoon-3d/' : '/',
   plugins: [react()],
   build: {
     outDir: 'dist',
@@ -18,7 +16,9 @@ export default defineConfig(({ mode }) => ({
           if (
             id.includes('node_modules/react-dom') ||
             id.includes('node_modules/react/')
-          ) return 'react';
+          ) {
+            return 'react';
+          }
         },
       },
     },

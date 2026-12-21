@@ -1,41 +1,122 @@
 export type BuildingCategory =
+  | 'roads'
+  | 'zoning'
   | 'residential'
   | 'commercial'
   | 'industrial'
-  | 'roads'
-  | 'infrastructure';
+  | 'services'
+  | 'utilities'
+  | 'transport'
+  | 'landscaping';
 
 export type BuildingTypeId =
-  // Residential
-  | 'house_small'
-  | 'res_medium'
-  | 'apartment_large'
-  // Commercial
-  | 'shop_small'
-  | 'commercial_block'
-  | 'office_tower'
-  // Industrial
-  | 'factory_small'
-  | 'warehouse'
-  | 'industrial_plant'
-  // Roads
+  // === ROADS ===
+  | 'road_small'
   | 'road_straight'
+  | 'road_avenue'
+  | 'road_boulevard'
+  | 'road_oneway'
+  | 'road_highway'
+  | 'road_pedestrian'
   | 'road_intersection'
-  // Infrastructure & Decor
-  | 'park'
-  | 'trees'
-  | 'street_decor'
+  // === RESIDENTIAL (Ploppable & Zoned growth) ===
+  | 'house_small'
+  | 'suburban_home'
+  | 'res_medium'
+  | 'apartment_complex'
+  | 'apartment_large'
+  | 'luxury_tower'
+  // === COMMERCIAL ===
+  | 'shop_small'
+  | 'restaurant'
+  | 'commercial_block'
+  | 'shopping_mall'
+  | 'mixed_use'
+  | 'office_block'
+  | 'office_tower'
+  | 'corporate_skyscraper'
+  // === INDUSTRIAL ===
+  | 'warehouse'
+  | 'factory_small'
+  | 'logistics_hub'
+  | 'industrial_plant'
+  // === CIVIC SERVICES ===
   | 'clinic'
+  | 'hospital'
+  | 'school'
+  | 'university'
+  | 'police_station'
   | 'fire_station'
+  | 'city_hall'
+  | 'library'
+  | 'museum'
+  | 'stadium'
+  // === UTILITIES ===
+  | 'wind_turbine'
+  | 'solar_farm'
+  | 'power_plant'
+  | 'water_tower'
+  | 'water_pump'
+  | 'recycling_center'
+  // === PUBLIC TRANSPORT ===
+  | 'bus_stop'
+  | 'bus_depot'
+  | 'metro_station'
+  | 'rail_station'
+  | 'rail_track'
+  // === LANDSCAPING & LANDMARKS ===
+  | 'trees'
+  | 'park'
+  | 'playground'
+  | 'sports_field'
+  | 'street_decor'
+  | 'waterfront_plaza'
   | 'landmark_tower';
 
-export type ToolMode = 'select' | 'build' | 'bulldoze';
+export type ZoneType =
+  | 'none'
+  | 'res_low'
+  | 'res_med'
+  | 'res_high'
+  | 'com_low'
+  | 'com_high'
+  | 'office'
+  | 'mixed_use'
+  | 'ind_light'
+  | 'ind_heavy'
+  | 'ind_logistics';
 
-export type QualityLevel = 'low' | 'medium' | 'high';
-
+export type MapId = 'harbor_bay' | 'twin_rivers' | 'highland_mesa';
+export type GameMode = 'career' | 'sandbox' | 'scenario';
+export type ToolMode = 'select' | 'build' | 'bulldoze' | 'zone' | 'district' | 'road_drag';
+export type QualityLevel = 'low' | 'medium' | 'high' | 'ultra';
 export type ScreenMode = 'menu' | 'playing';
-
 export type SimulationSpeed = 0 | 1 | 2 | 4;
+export type WeatherKind = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog';
+export type SeasonKind = 'spring' | 'summer' | 'autumn' | 'winter';
+export type CameraPreset = 'aerial' | 'district' | 'street' | 'cinematic' | 'focus' | 'follow';
+
+export type OverlayMode =
+  | 'none'
+  | 'traffic'
+  | 'land_value'
+  | 'happiness'
+  | 'electricity'
+  | 'water'
+  | 'pollution'
+  | 'services'
+  | 'zoning'
+  | 'districts'
+  | 'transport';
+
+export type ManagementTab =
+  | 'economy'
+  | 'population'
+  | 'utilities'
+  | 'transport'
+  | 'districts'
+  | 'missions'
+  | 'research';
 
 export interface BuildingDefinition {
   id: BuildingTypeId;
@@ -45,42 +126,190 @@ export interface BuildingDefinition {
   description: string;
   cost: number;
   upkeep: number; // Per simulation day (tick)
-  housing: number; // Residential capacity
-  jobs: number; // Commercial / Industrial / Service jobs
-  taxIncome: number; // Base income per resident (for Res) or base revenue (for Com/Ind/Landmark)
+  housing: number; // Residential capacity (at Lv1)
+  jobs: number; // Jobs (at Lv1)
+  taxIncome: number; // Base daily revenue / per-resident tax
   happinessBonus: number; // Positive = boost, Negative = pollution/nuisance
-  effectRadius: number; // Grid radius for happiness / pollution / service influence
-  unlockStage: number; // 1..5
-  requiresRoad: boolean; // Whether optimal operation needs adjacent road
-  color: string; // Accent swatch color for UI
-  heightHint: number; // Approximate visual height for preview
-  allowOnRoad?: boolean;
+  effectRadius: number; // Grid radius for service/pollution influence
+  unlockStage: number; // 1..6
+  requiresRoad: boolean;
+  color: string;
+  heightHint: number;
+  // Enhanced systems
+  powerProduction?: number; // MW
+  powerDemand?: number; // MW
+  waterProduction?: number; // m3
+  waterDemand?: number; // m3
+  wasteProduction?: number; // tons/day
+  wasteCapacity?: number; // tons/day
+  pollution?: number; // 0..100 raw emission
+  landValueBoost?: number; // +$/score in radius
+  transitBonus?: number; // traffic reduction radius power
+  educationBoost?: number;
+  healthcareBoost?: number;
+  safetyBoost?: number;
+  tourismValue?: number;
+  roadTier?: 1 | 2 | 3 | 4 | 5; // pedestrian=1, small=1, 2L=2, 4L=3, 6L=4, highway=5
+  roadCapacity?: number;
+  roadSpeed?: number; // multiplier 0.6..2.2
   isRoad?: boolean;
+  isRail?: boolean;
+  isOneWay?: boolean;
+  isBridgeCapable?: boolean;
   isDecor?: boolean;
-  serviceType?: 'park' | 'clinic' | 'fire' | 'landmark' | 'decor';
-  refundRate?: number; // Default 0.5 on demolish
+  isZoneGrowable?: boolean;
+  maxLevel?: 1 | 2 | 3;
+  researchRequired?: string;
+  serviceType?:
+    | 'park'
+    | 'clinic'
+    | 'hospital'
+    | 'school'
+    | 'university'
+    | 'police'
+    | 'fire'
+    | 'city_hall'
+    | 'culture'
+    | 'stadium'
+    | 'landmark'
+    | 'decor'
+    | 'utility_power'
+    | 'utility_water'
+    | 'utility_waste'
+    | 'transit_bus'
+    | 'transit_metro'
+    | 'transit_rail';
+  refundRate?: number;
 }
 
 export interface PlacedEntity {
   id: string;
   type: BuildingTypeId;
-  gx: number; // Grid X coordinate (0 .. GRID_SIZE - 1)
-  gz: number; // Grid Z coordinate (0 .. GRID_SIZE - 1)
-  rotation: 0 | 1 | 2 | 3; // Quarter turns (0, 90, 180, 270 deg)
-  variant: number; // Deterministic visual variation seed (0..3)
+  gx: number;
+  gz: number;
+  rotation: 0 | 1 | 2 | 3;
+  variant: number; // 0..3 deterministic visual variation
+  level: 1 | 2 | 3; // Architectural development level
   builtDay: number;
-  builtAt: number; // timestamp for construction animation
+  builtAt: number; // Timestamp for pop-in/upgrade animation
+  zonedOrigin?: ZoneType;
+  isBridge?: boolean;
+}
+
+export interface ZoneCell {
+  gx: number;
+  gz: number;
+  zone: ZoneType;
+}
+
+export interface DistrictPolicies {
+  taxDelta: number; // -4..+4 percentage modifier
+  ecoFriendly: boolean;
+  freeTransit: boolean;
+  highDensityAllowed: boolean;
+  tourismFocus: boolean;
+}
+
+export interface District {
+  id: string;
+  name: string;
+  color: string;
+  cells: string[]; // "gx,gz"
+  policies: DistrictPolicies;
+}
+
+export interface Loan {
+  id: string;
+  label: string;
+  principal: number;
+  remaining: number;
+  dailyPayment: number;
+  interestRate: number; // annual %
+  daysLeft: number;
+}
+
+export interface TaxRates {
+  residential: number; // 5..20%
+  commercial: number;
+  industrial: number;
+  office: number;
+}
+
+export interface ServiceBudgets {
+  utilities: number; // 50..150%
+  healthcare: number;
+  education: number;
+  safety: number;
+  transport: number;
 }
 
 export interface EconomyBreakdown {
   residentialTax: number;
   commercialIncome: number;
   industrialIncome: number;
-  landmarkIncome: number;
+  officeIncome: number;
+  tourismIncome: number;
   totalIncome: number;
+  buildingUpkeep: number;
+  roadMaintenance: number;
+  utilityExpenses: number;
+  serviceExpenses: number;
+  transportExpenses: number;
+  loanPayments: number;
   maintenanceCost: number;
   netIncome: number;
-  taxEfficiency: number; // 0.5 .. 1.25 modifier from happiness & road connectivity
+  taxEfficiency: number;
+}
+
+export interface DemandState {
+  residential: number; // -100..100
+  commercial: number;
+  industrial: number;
+  office: number;
+  reasons: {
+    residential: string;
+    commercial: string;
+    industrial: string;
+    office: string;
+  };
+}
+
+export interface UtilityMetrics {
+  powerProduced: number;
+  powerDemand: number;
+  powerRatio: number; // 0..2
+  renewableShare: number; // 0..100
+  waterProduced: number;
+  waterDemand: number;
+  waterRatio: number; // 0..2
+  wasteProduced: number;
+  wasteCapacity: number;
+  wasteRatio: number; // 0..2
+  blackout: boolean;
+  waterShortage: boolean;
+  wasteOverflow: boolean;
+}
+
+export interface TrafficMetrics {
+  avgFlow: number; // 0..100 (100 = free flowing)
+  congestedRoads: number;
+  transitCoverage: number; // 0..100
+  activeVehicles: number;
+  busRoutes: number;
+  metroStations: number;
+  railStations: number;
+  roadCongestion: Record<string, number>; // "gx,gz" -> 0..1
+}
+
+export interface PopulationGroups {
+  children: number;
+  students: number;
+  workers: number;
+  seniors: number;
+  educatedRatio: number; // 0..100
+  avgHouseholdIncome: number;
+  birthsToday: number;
+  netMigrationToday: number;
 }
 
 export interface CityMetrics {
@@ -88,15 +317,23 @@ export interface CityMetrics {
   housingCapacity: number;
   jobs: number;
   employed: number;
-  employmentRate: number; // 0..100
-  happiness: number; // 0..100
-  roadConnectedRatio: number; // 0..100
+  employmentRate: number;
+  happiness: number;
+  health: number;
+  education: number;
+  safety: number;
+  avgLandValue: number;
+  roadConnectedRatio: number;
   pollutionImpact: number;
-  serviceCoverage: number; // 0..100
+  serviceCoverage: number;
   totalBuildings: number;
   totalRoads: number;
   cityValue: number;
   economy: EconomyBreakdown;
+  demand: DemandState;
+  utilities: UtilityMetrics;
+  traffic: TrafficMetrics;
+  groups: PopulationGroups;
 }
 
 export interface StageRequirement {
@@ -109,15 +346,15 @@ export interface StageRequirement {
 }
 
 export interface StageDefinition {
-  stage: number; // 1..5
+  stage: number; // 1..6
   name: string;
   subtitle: string;
   minPopulation: number;
   minBuildings: number;
   minHappiness: number;
-  minCashEarned: number; // Total cumulative money OR current balance threshold
+  minCashEarned: number;
   minCashBalance: number;
-  bonusGrant: number; // Cash milestone reward on unlock
+  bonusGrant: number;
   unlockSummary: string;
 }
 
@@ -129,11 +366,80 @@ export interface StageProgressInfo {
   isMaxStage: boolean;
 }
 
+export interface MissionDefinition {
+  id: string;
+  category: 'tutorial' | 'career' | 'economy' | 'transport' | 'environment' | 'creative';
+  title: string;
+  description: string;
+  target: number;
+  rewardCash: number;
+  unlockNote?: string;
+}
+
+export interface MissionStatus {
+  id: string;
+  current: number;
+  target: number;
+  completed: boolean;
+  claimed: boolean;
+}
+
+export interface ResearchNode {
+  id: string;
+  name: string;
+  category: 'energy' | 'transit' | 'civic' | 'economy';
+  description: string;
+  cost: number;
+  minStage: number;
+  effectLabel: string;
+  requires?: string;
+}
+
+export interface MapDefinition {
+  id: MapId;
+  name: string;
+  subtitle: string;
+  difficulty: 'Easy' | 'Balanced' | 'Challenging';
+  waterCoverage: string;
+  seed: number;
+  accentColor: string;
+  description: string;
+}
+
+export interface ScenarioDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  mapId: MapId;
+  difficulty: 'Normal' | 'Hard' | 'Expert';
+  startingMoney: number;
+  startingStage: number;
+  description: string;
+  goals: Array<{
+    id: string;
+    label: string;
+    metric: 'population' | 'happiness' | 'trafficFlow' | 'money' | 'renewableShare' | 'netIncome';
+    target: number;
+  }>;
+}
+
+export interface SandboxOptions {
+  startingMoney: number;
+  unlimitedMoney: boolean;
+  unlockAllBuildings: boolean;
+  unlockAllSectors: boolean;
+}
+
 export interface GameSettings {
   soundEnabled: boolean;
-  soundVolume: number; // 0..1
+  soundVolume: number;
+  sfxVolume: number;
+  ambientVolume: number;
   autoDayNight: boolean;
-  timeOfDay: number; // 0..24 hours (12 = noon, 22 = night)
+  timeOfDay: number;
+  autoWeather: boolean;
+  weather: WeatherKind;
+  season: SeasonKind;
   showGrid: boolean;
   quality: QualityLevel;
   autoSave: boolean;
@@ -153,41 +459,72 @@ export interface CityHistoryPoint {
   population: number;
   happiness: number;
   netIncome: number;
+  trafficFlow: number;
+  landValue: number;
 }
 
 export interface GameState {
   screen: ScreenMode;
+  mode: GameMode;
+  mapId: MapId;
+  scenarioId: string | null;
+  scenarioCompleted: boolean;
+  sandboxOptions: SandboxOptions;
+  cityName: string;
   day: number;
-  tickProgress: number; // 0..1 within current simulation day (purely visual/loop)
+  month: number;
+  year: number;
+  tickProgress: number;
   money: number;
   peakMoney: number;
   totalRevenue: number;
   totalExpenses: number;
   population: number;
-  currentStage: number; // 1..5
+  currentStage: number; // 1..6
   unlockedStages: number[];
+  unlockedSectors: number[]; // indices 0..8 (3x3 expansion grid of 16x16 tiles)
   entities: PlacedEntity[];
+  zones: Record<string, ZoneType>; // "gx,gz" -> ZoneType
+  districts: District[];
+  activeDistrictId: string | null;
+  loans: Loan[];
+  taxes: TaxRates;
+  budgets: ServiceBudgets;
+  unlockedResearch: string[];
+  completedMissions: string[];
+  tutorialDismissed: boolean;
+  tutorialStep: number;
   metrics: CityMetrics;
   history: CityHistoryPoint[];
-  // UI / interactive state (not all persisted)
+  // UI / interactive state
   toolMode: ToolMode;
   selectedBuildType: BuildingTypeId | null;
+  selectedZoneType: ZoneType;
   buildRotation: 0 | 1 | 2 | 3;
   selectedEntityId: string | null;
   hoveredCell: { gx: number; gz: number } | null;
+  dragStartCell: { gx: number; gz: number } | null;
+  overlayMode: OverlayMode;
+  cameraPreset: CameraPreset;
+  cameraPresetTrigger: number;
+  followVehicleId: number | null;
   speed: SimulationSpeed;
   lastSavedAt: number | null;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  activeSlot: number;
   cameraResetTrigger: number;
   pausedMenuOpen: boolean;
   settingsOpen: boolean;
   helpOpen: boolean;
+  creditsOpen: boolean;
+  newGameModalOpen: boolean;
+  managementOpen: boolean;
+  managementTab: ManagementTab;
   milestonesOpen: boolean;
   settings: GameSettings;
   notifications: NotificationItem[];
   debtDays: number;
   hasSave: boolean;
-  cityName: string;
 }
 
 export interface SaveDataV1 {
@@ -203,7 +540,71 @@ export interface SaveDataV1 {
   currentStage: number;
   unlockedStages: number[];
   debtDays: number;
+  entities: Array<{
+    id: string;
+    type: BuildingTypeId;
+    gx: number;
+    gz: number;
+    rotation: 0 | 1 | 2 | 3;
+    variant: number;
+    builtDay: number;
+    builtAt: number;
+  }>;
+  history: Array<{
+    day: number;
+    money: number;
+    population: number;
+    happiness: number;
+    netIncome: number;
+  }>;
+  settings: Partial<GameSettings>;
+}
+
+export interface SaveDataV2 {
+  version: 2;
+  savedAt: number;
+  mode: GameMode;
+  mapId: MapId;
+  scenarioId: string | null;
+  scenarioCompleted: boolean;
+  sandboxOptions: SandboxOptions;
+  cityName: string;
+  day: number;
+  month: number;
+  year: number;
+  money: number;
+  peakMoney: number;
+  totalRevenue: number;
+  totalExpenses: number;
+  population: number;
+  currentStage: number;
+  unlockedStages: number[];
+  unlockedSectors: number[];
+  debtDays: number;
   entities: PlacedEntity[];
+  zones: Record<string, ZoneType>;
+  districts: District[];
+  loans: Loan[];
+  taxes: TaxRates;
+  budgets: ServiceBudgets;
+  unlockedResearch: string[];
+  completedMissions: string[];
+  tutorialDismissed: boolean;
+  tutorialStep: number;
   history: CityHistoryPoint[];
   settings: GameSettings;
+}
+
+export interface SaveSlotSummary {
+  slot: number;
+  exists: boolean;
+  cityName?: string;
+  day?: number;
+  population?: number;
+  money?: number;
+  stage?: number;
+  mode?: GameMode;
+  mapId?: MapId;
+  savedAt?: number;
+  version?: number;
 }

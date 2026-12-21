@@ -1,5 +1,5 @@
 import React from 'react';
-import { FolderOpen, HelpCircle, Home, Play, RotateCcw, Save, Settings, X } from 'lucide-react';
+import { FolderOpen, HelpCircle, Home, Play, RotateCcw, Save, Settings, Trash2, X } from 'lucide-react';
 import { useGame } from '../app/GameContext';
 
 interface PauseMenuProps {
@@ -7,21 +7,16 @@ interface PauseMenuProps {
 }
 
 export const PauseMenu: React.FC<PauseMenuProps> = ({ onRequestRestart }) => {
-  const { state, dispatch, saveGame, loadGame } = useGame();
+  const { state, dispatch, saveGame, loadGame, getSaveSlots, deleteSlot } = useGame();
   if (!state.pausedMenuOpen) return null;
 
-  const savedLabel = state.lastSavedAt
-    ? `Last saved: ${new Date(state.lastSavedAt).toLocaleTimeString()}`
-    : 'Not saved yet';
+  const slots = getSaveSlots();
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={() => dispatch({ type: 'TOGGLE_PAUSE_MENU', open: false })}
-    >
-      <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" onClick={() => dispatch({ type: 'TOGGLE_PAUSE_MENU', open: false })}>
+      <div className="modal-card modal-md" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>Game Menu</h3>
+          <h3>Game Menu — {state.cityName}</h3>
           <button
             className="icon-btn"
             onClick={() => dispatch({ type: 'TOGGLE_PAUSE_MENU', open: false })}
@@ -31,24 +26,44 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({ onRequestRestart }) => {
           </button>
         </div>
 
-        <p className="save-status-line">{savedLabel}</p>
+        <div className="slots-list">
+          {slots.map((s) => (
+            <div key={s.slot} className={`slot-row ${state.activeSlot === s.slot ? 'active' : ''}`}>
+              <div className="slot-info">
+                <strong>Slot {s.slot + 1} {s.exists ? `— ${s.cityName}` : '— Empty'}</strong>
+                {s.exists && (
+                  <span>
+                    Day {s.day} • Pop {s.population} • Lv{s.stage} • ${s.money?.toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <div className="slot-btns">
+                <button className="btn btn-primary btn-sm" onClick={() => saveGame(false, s.slot)}>
+                  <Save size={13} /> Save
+                </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={!s.exists}
+                  onClick={() => loadGame(s.slot)}
+                >
+                  <FolderOpen size={13} /> Load
+                </button>
+                {s.exists && (
+                  <button className="icon-btn" onClick={() => deleteSlot(s.slot)} title="Delete slot">
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
 
-        <div className="pause-stack">
+        <div className="pause-grid">
           <button
             className="btn btn-primary"
             onClick={() => dispatch({ type: 'TOGGLE_PAUSE_MENU', open: false })}
           >
-            <Play size={16} /> Resume Game
-          </button>
-          <button className="btn btn-secondary" onClick={() => saveGame(false)}>
-            <Save size={16} /> Save City
-          </button>
-          <button
-            className="btn btn-secondary"
-            disabled={!state.hasSave}
-            onClick={() => loadGame()}
-          >
-            <FolderOpen size={16} /> Load Saved City
+            <Play size={16} /> Resume
           </button>
           <button
             className="btn btn-glass"

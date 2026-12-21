@@ -1,14 +1,20 @@
 import React from 'react';
-import { Building2, HelpCircle, Play, RotateCcw, Settings } from 'lucide-react';
+import {
+  Award,
+  Building2,
+  Compass,
+  HelpCircle,
+  Play,
+  RotateCcw,
+  Settings,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
 import { useGame } from '../app/GameContext';
 import { gameAudio } from '../systems/audio';
 
-interface MainMenuProps {
-  onRequestNewGame: () => void;
-}
-
-export const MainMenu: React.FC<MainMenuProps> = ({ onRequestNewGame }) => {
-  const { state, dispatch, continueGame } = useGame();
+export const MainMenu: React.FC = () => {
+  const { state, dispatch, continueGame, startNewGame } = useGame();
 
   return (
     <div className="menu-overlay">
@@ -16,7 +22,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ onRequestNewGame }) => {
       <div className="menu-panel">
         <div className="menu-badge">
           <Building2 size={14} />
-          <span>3D City-Building Simulation</span>
+          <span>Modern 3D City Simulator</span>
         </div>
 
         <h1 className="menu-title">
@@ -25,14 +31,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({ onRequestNewGame }) => {
         </h1>
 
         <p className="menu-subtitle">
-          Design roads, zone thriving neighborhoods, balance your budget, and grow a peaceful island
-          settlement into a glittering skyline.
+          Shape a living coastal metropolis across a 48×48 sculpted world — build multi-lane roads,
+          paint dynamic zones, manage real traffic &amp; utilities, govern districts, and guide your
+          city from settlement to megalopolis.
         </p>
 
         <div className="menu-buttons">
-          <button className="btn btn-primary btn-lg" onClick={onRequestNewGame}>
+          <button
+            className="btn btn-primary btn-lg"
+            onClick={() => {
+              gameAudio.playClick();
+              dispatch({ type: 'TOGGLE_NEW_GAME_MODAL', open: true });
+            }}
+          >
             <Play size={18} />
-            New Game
+            New City
           </button>
 
           <button
@@ -41,8 +54,47 @@ export const MainMenu: React.FC<MainMenuProps> = ({ onRequestNewGame }) => {
             onClick={() => continueGame()}
           >
             <RotateCcw size={18} />
-            {state.hasSave ? 'Continue City' : 'Continue (No Save)'}
+            {state.hasSave ? 'Continue City' : 'Continue (No Save Yet)'}
           </button>
+
+          <div className="menu-mode-grid">
+            <button
+              className="btn btn-glass btn-sm"
+              onClick={() => startNewGame({ mode: 'career', mapId: 'harbor_bay', cityName: 'Harborview' })}
+            >
+              <Compass size={15} />
+              Career
+            </button>
+            <button
+              className="btn btn-glass btn-sm"
+              onClick={() =>
+                startNewGame({
+                  mode: 'sandbox',
+                  mapId: 'harbor_bay',
+                  cityName: 'Creative Bay',
+                  sandboxOptions: {
+                    startingMoney: 500000,
+                    unlimitedMoney: true,
+                    unlockAllBuildings: true,
+                    unlockAllSectors: true,
+                  },
+                })
+              }
+            >
+              <Wrench size={15} />
+              Sandbox
+            </button>
+            <button
+              className="btn btn-glass btn-sm"
+              onClick={() => {
+                gameAudio.playClick();
+                dispatch({ type: 'TOGGLE_NEW_GAME_MODAL', open: true });
+              }}
+            >
+              <Sparkles size={15} />
+              Scenarios
+            </button>
+          </div>
 
           <div className="menu-row-buttons">
             <button
@@ -66,14 +118,27 @@ export const MainMenu: React.FC<MainMenuProps> = ({ onRequestNewGame }) => {
               How to Play
             </button>
           </div>
+
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              gameAudio.playClick();
+              dispatch({ type: 'TOGGLE_CREDITS', open: true });
+            }}
+          >
+            <Award size={14} />
+            Credits &amp; About
+          </button>
         </div>
 
         <div className="menu-footer">
-          <span>Starting Treasury: $50,000</span>
+          <span>3 Maps</span>
           <span>•</span>
-          <span>5 City Stages</span>
+          <span>48×48 World</span>
           <span>•</span>
-          <span>Local Auto-Save</span>
+          <span>50+ Buildings</span>
+          <span>•</span>
+          <span>Dynamic Weather</span>
         </div>
       </div>
     </div>

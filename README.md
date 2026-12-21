@@ -1,105 +1,86 @@
 # Metropolis Tycoon 3D
 
-A playable, single-player 3D city-building tycoon game built for modern desktop and laptop browsers using free, open-source web technologies.
+A modern, single-player 3D city-building and management simulator inspired by classic urban strategy games, built with free open-source web technologies.
 
-Develop an empty coastal island into a bustling metropolis — plan road networks, balance residential, commercial, and industrial zones, keep citizens happy with parks and civic services, manage your budget, unlock 5 progression stages, and save your city locally.
-
----
-
-## Features
-
-- **Interactive 3D City World**
-  - 24×24 grid buildable island with procedural canvas textures (grass, concrete, asphalt, glass facades, emissive night windows)
-  - Surrounding bay water, southern highway approach bridge, perimeter pine forest, low-poly hills, and a distant skyline silhouette
-  - Dynamic **Day / Night Cycle** with Dawn, Noon, Sunset, and Night presets, sun/moon orbit, stars, clouds, streetlights, and glowing building windows
-  - Animated low-poly vehicles driving along connected road networks (with headlights at night) and strolling citizens near parks and shops
-- **17 Distinct Procedural Buildings & Roads**
-  - **Roads:** Auto-connecting City Road (forms straight segments, corners, T-junctions, and intersections) & Grand Signalized Intersection
-  - **Residential:** Small House, Townhouse Block, Large Apartment Tower
-  - **Commercial:** Small Shop, Commercial Block, Office Tower
-  - **Industrial:** Small Factory, Logistics Warehouse, Industrial Complex
-  - **Infrastructure & Services:** Tree Grove, City Park, Fountain Plaza, Health Clinic, Fire Station, Metropolis Spire (Civic Landmark)
-- **Construction & Inspection System**
-  - Translucent green/red grid-snapped placement preview with rotation (`R`) and service/pollution radius rings
-  - Prevents overlapping placements and out-of-bounds construction
-  - Select tool & Building Inspector displaying cost, upkeep, housing/jobs, road connectivity efficiency, local happiness/pollution modifiers, and demolish refund (50%)
-- **Economy & Population Simulation**
-  - Starts every new game with **$50,000**
-  - Full simulation tick every 5 seconds at `1x` speed (with `Pause`, `1x`, `2x`, and `4x` controls)
-  - Tracks residential taxes, commercial revenue, industrial revenue, landmark tourism income, upkeep costs, net daily income, housing capacity, jobs, employment rate, road coverage, and happiness
-  - Debt warnings and emergency credit halt at `-$5,000`
-- **5-Stage Progression System**
-  1. **Small Settlement** — starter roads, houses, shops, factories, parks, and trees
-  2. **Growing Town** — unlocks townhouses, commercial blocks, warehouses, and fountain plazas (`+$5,000` grant)
-  3. **Developed Town** — unlocks clinics, fire stations, and industrial complexes (`+$10,000` grant)
-  4. **Modern City** — unlocks large apartment towers and office towers (`+$20,000` grant)
-  5. **Metropolis** — unlocks the Metropolis Spire civic landmark (`+$40,000` grant)
-- **Local Save / Load**
-  - Versioned `localStorage` persistence with manual save (`Ctrl+S`), auto-save every 25s, Continue City on the Main Menu, confirmation dialogs before overwriting/restarting, and safe handling for corrupted saves
-- **Audio & Quality Settings**
-  - Zero-dependency Web Audio API procedural sound effects and subtle ambient city bed with mute and volume slider
-  - Graphics quality presets (`LOW`, `MEDIUM`, `HIGH`), grid toggle, and day/night controls
+Transform undeveloped coastal valleys, twin rivers, or highland mesas into a bustling metropolis across an expandable **48×48 sculpted 3D world** (2,304 buildable tiles across 9 land sectors).
 
 ---
 
-## Technology Stack
+## Key Features
 
-- **React 19** + **TypeScript 5.9**
-- **Vite 8** (production bundler)
-- **Three.js 0.187**
-- **React Three Fiber 9** & **@react-three/drei 10**
-- **Lucide React** icons
-- **CSS3** (glassmorphic dark-slate responsive UI)
-- **Web Audio API** (procedural SFX & ambient sound)
-- **LocalStorage** (client-side save persistence)
+### 3D World, Graphics & Atmosphere
+- **3 Unique Procedural Maps:** *Harbor Bay*, *Twin Rivers*, and *Highland Mesa* with sculpted heightfields, sandy beaches, coastal hills, rivers, instanced pine/broadleaf forests, rock outcrops, horizon mountains, and a distant bay skyline
+- **50+ Distinct Procedural Buildings & Infrastructure:**
+  - **Roads (8 types):** Residential Street, Two-Lane Road, One-Way Street, Signalized Junction, Four-Lane Avenue, Six-Lane Boulevard, Express Highway, and Pedestrian Promenade — click & drag L-shaped roads that **automatically build bridges over water**
+  - **Residential (6 tiers):** Detached House, Suburban Villa, Townhouse Row, Apartment Complex, High-Rise Apartments, and Luxury Residence Spire
+  - **Commercial & Office (8 tiers):** Corner Shop, Bistro & Cafe, Retail Plaza, Mixed-Use Complex, Grand Shopping Mall, Office Block, Glass Office Tower, and Corporate Skyscraper
+  - **Industrial (4 types):** Distribution Warehouse, Light Factory, Logistics Center, and Industrial Complex
+  - **Civic Services (10 types):** Health Clinic, Regional Hospital, Elementary School, City University, Police Station, Fire Station, City Hall, Central Library, City Art Museum, and Grand Stadium
+  - **Utilities (6 types):** Wind Turbine (terrain & wind reactive), Solar Array (weather reactive), Thermal Power Plant, Water Tower, Water Treatment Plant, and Recycling Center
+  - **Public Transit (5 types):** Bus Stop Shelter, Bus Depot, Metro Station, Railway Track, and Grand Rail Terminal
+  - **Landscaping & Landmarks (7 types):** Forest Grove, City Park, Community Playground, Athletic Complex, Fountain Plaza, Waterfront Boardwalk, and Metropolis Spire
+- **PBR Materials & Dynamic Environment:** Procedural Canvas textures (grass, concrete, brick, asphalt, water bump maps, warm/cool glass facades, and emissive night windows), ACES Filmic tone mapping, dynamic **Day / Night Cycle**, **4 Seasons** (Spring/Summer/Autumn/Winter foliage & terrain palettes), and **Dynamic Weather** (Clear, Cloudy, Rain with instanced streaks, Storm with lightning, and Coastal Fog)
+- **Camera Presets & Overlays:** Free orbit/pan/zoom plus Aerial, District, Street, Cinematic Orbit, Focus Building, and Follow Car presets; 11 information overlays (Traffic Flow, Zoning, Districts, Electricity, Water, Pollution, Land Value, Services, Happiness, Transit)
 
-No paid APIs, external backends, or licensed third-party 3D assets are required.
+### Simulation, Economy & Gameplay
+- **3 Game Modes:**
+  - **Career Mode:** 6 city progression stages (*Small Settlement → Global Megalopolis*), 12 missions with cash rewards, and a skippable Quick Start guide
+  - **Sandbox Mode:** Adjustable starting treasury, optional unlimited money, all buildings unlocked, and all 9 land sectors unlocked
+  - **Scenario Mode:** 4 standalone challenges (*Coastal Haven*, *Gridlock Rescue*, *Green Renewal*, *Skyline Boom*)
+- **Zoning & Architectural Growth:** Click-and-drag rectangular painting for Low/Med/High Residential, Low/High Commercial, Office, Mixed-Use, Light/Heavy Industrial, and Logistics zones; buildings grow automatically on road-connected lots and visibly upgrade from **Level 1 → Level 3**
+- **Real Road Graph & Traffic AI:** Connected BFS pathfinding between homes, workplaces, shops, depots, and emergency stations; cars, taxis, vans, trucks, buses, and emergency vehicles respect right-hand lanes, congestion slowdowns, and weather speeds
+- **Interconnected Economy & Utilities:** Residential/commercial/industrial/office taxes, tourism revenue, road & rail maintenance, utility/service/transit budget sliders, municipal bonds & loans, real-time electricity/water/waste simulation, and an 8-node **Research Tree**
+- **Districts & Expansion:** Create named districts with custom policies (Eco Policy, Free Transit, Tourism Boost) and purchase additional land across a 3×3 sector grid
+- **Multi-Slot Local Saves:** 3 save slots in `localStorage` with autosave, corruption handling, and automatic **v1 (24×24) → v2 (48×48)** save migration
 
 ---
 
 ## Controls
 
 ### Mouse & Camera
-- **Left-Click (Build Mode):** Place the selected road or building on a valid green tile
-- **Left-Click (Bulldoze Mode):** Demolish a placed road or building (50% refund)
-- **Left-Click (Select Mode):** Inspect a placed building, or drag to orbit the camera
-- **Right-Drag:** Orbit camera in Build Mode (or pan in Select Mode)
-- **Middle-Drag / `WASD` / Arrow Keys:** Pan smoothly across the city island
-- **Scroll Wheel:** Zoom in and out
+- **Click & Drag (Roads / Rail):** Lay L-shaped connected segments (auto-bridges over water)
+- **Click & Drag (Zoning / Districts):** Paint rectangular zone or district areas
+- **Left-Click (Select Mode):** Inspect/upgrade/focus/demolish a building, or drag to orbit
+- **Right-Drag (Build Mode):** Orbit the 3D camera
+- **Middle-Drag / `WASD` / Arrow Keys:** Pan across the 48×48 world
+- **Scroll Wheel:** Zoom smoothly from aerial overview to street level
 
 ### Keyboard Shortcuts
 | Key | Action |
 | :--- | :--- |
-| `R` | Rotate building preview (`0° / 90° / 180° / 270°`) |
+| `R` | Rotate building / one-way street |
 | `V` | Select / Inspect tool |
-| `B` | Bulldoze / Demolish tool |
+| `B` | Bulldoze / Demolish tool (50% refund) |
+| `M` | Open City Management Dashboard |
+| `T` | Toggle Traffic Flow overlay |
 | `G` | Toggle construction grid |
 | `Space` | Pause / Resume simulation |
 | `1` / `2` / `3` | Simulation speed `1x` / `2x` / `4x` |
-| `C` | Reset camera position |
-| `Ctrl+S` | Save city locally |
-| `Esc` | Cancel tool / Close modal / Open game menu |
+| `C` | Reset camera |
+| `Ctrl+S` | Save current city |
+| `Esc` | Cancel tool / Close modal / Open menu |
+
+---
+
+## Technology Stack
+
+- **React 19** + **TypeScript 5.9**
+- **Vite 8**
+- **Three.js 0.187** + **React Three Fiber 9** + **@react-three/drei 10**
+- **Lucide React** icons
+- **Web Audio API** (procedural SFX, city ambience, and weather-reactive rain)
+- **LocalStorage** (multi-slot versioned saves with v1 migration)
 
 ---
 
 ## Getting Started
 
-### Prerequisites
-- **Node.js** LTS (v20+ recommended)
-- **npm**
-
-### Installation
 ```bash
 git clone https://github.com/csrohithraj/metropolis-tycoon-3d.git
 cd metropolis-tycoon-3d
 npm install
-```
-
-### Development
-```bash
 npm run dev
 ```
-Open the local URL printed by Vite (default: `http://localhost:5173`).
 
 ### Type Check & Production Build
 ```bash
@@ -107,22 +88,17 @@ npm run typecheck
 npm run build
 npm run preview
 ```
-The production build is output to `dist/`.
 
 ---
 
-## Deployment (Netlify)
+## Deployment (GitHub Pages)
 
-This repository includes both [netlify.toml](netlify.toml) and `public/_redirects` for zero-config static hosting and SPA refresh safety.
+Configured for automated deployment via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) with Vite `base: '/metropolis-tycoon-3d/'`.
 
-| Setting | Value |
-| :--- | :--- |
-| **Build command** | `npm run build` |
-| **Publish directory** | `dist` |
-
-1. Push the repository to GitHub.
-2. In Netlify, choose **Add new site → Import an existing project** and select `csrohithraj/metropolis-tycoon-3d`.
-3. Confirm the build command (`npm run build`) and publish directory (`dist`), then click **Deploy site**.
+1. Push changes to `main`.
+2. In GitHub **Settings → Pages**, set **Source** to **GitHub Actions**.
+3. Wait for the **Deploy to GitHub Pages** workflow to finish, then visit:
+   `https://csrohithraj.github.io/metropolis-tycoon-3d/`
 
 ---
 
@@ -130,13 +106,16 @@ This repository includes both [netlify.toml](netlify.toml) and `public/_redirect
 
 ```text
 src/
-├── app/            # GameProvider, pure state reducer, initial state factory
-├── components/     # MainMenu, TopHud, BuildPalette, BuildingInspector, modals, toasts
-├── data/           # Constants, 17-item building catalog, 5 progression stages
-├── game3d/         # Scene, Sky/Lighting, Terrain, CameraRig, Roads, Buildings, Vehicles, Preview
-├── storage/        # Versioned localStorage save/load manager with validation
-├── styles/         # Global responsive CSS theme
-├── systems/        # Grid math, economy, population/happiness, progression, audio, showcase generator
+├── app/            # GameProvider, pure state reducer, initial state & scenario hydration
+├── components/     # MainMenu, NewGameModal, TopHud, BuildPalette, BuildingInspector,
+│                   # ManagementDashboard, TutorialOverlay, Settings, Help, Pause, Credits
+├── data/           # Constants, 54-item building catalog, maps, stages, missions, research, scenarios
+├── game3d/         # CityScene, Terrain, SkyAndLighting, RoadMesh, BuildingMesh,
+│                   # CityObjects, TrafficAndCitizens, PlacementPreview, GridOverlay, CameraRig, textures
+├── storage/        # Multi-slot v2 localStorage save manager with v1→v2 auto-migration
+├── styles/         # Glassmorphic dark-slate responsive UI stylesheet
+├── systems/        # Terrain heightfield, grid/drag, road graph & BFS, economy, utilities,
+│                   # zoning/growth, districts, population/demand, progression, weather, audio
 ├── types/          # Shared TypeScript interfaces
 ├── App.tsx
 └── main.tsx
