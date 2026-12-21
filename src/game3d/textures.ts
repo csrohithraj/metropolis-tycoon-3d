@@ -4,150 +4,122 @@ function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D]
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  return [canvas, ctx];
+  return [canvas, canvas.getContext('2d')!];
 }
 
 function createGrassTexture(): THREE.CanvasTexture {
   const size = 256;
   const [canvas, ctx] = makeCanvas(size);
-
-  ctx.fillStyle = '#5f9e52';
+  ctx.fillStyle = '#d9ead3'; // neutral light tint so vertex colors shine accurately
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle meadow mottling
-  for (let i = 0; i < 1600; i++) {
+  for (let i = 0; i < 2400; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const r = 2 + Math.random() * 6;
-    const shade = Math.random();
-    if (shade < 0.33) ctx.fillStyle = 'rgba(78, 138, 66, 0.25)';
-    else if (shade < 0.66) ctx.fillStyle = 'rgba(116, 178, 92, 0.22)';
-    else ctx.fillStyle = 'rgba(145, 194, 108, 0.14)';
+    const r = 1.5 + Math.random() * 4.5;
+    const v = 205 + Math.floor(Math.random() * 45);
+    ctx.fillStyle = `rgba(${v - 10}, ${v + 4}, ${v - 16}, 0.22)`;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
-
-  // Fine blade grain
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 2200; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(60, 110, 50, 0.28)' : 'rgba(155, 210, 120, 0.22)';
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(130, 160, 115, 0.22)' : 'rgba(245, 255, 235, 0.2)';
     ctx.fillRect(x, y, 1, 3);
   }
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(16, 16);
+  tex.repeat.set(22, 22);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
   return tex;
 }
 
 function createAsphaltTexture(): THREE.CanvasTexture {
   const size = 128;
   const [canvas, ctx] = makeCanvas(size);
-
-  ctx.fillStyle = '#333b48';
+  ctx.fillStyle = '#2d3542';
   ctx.fillRect(0, 0, size, size);
-
-  for (let i = 0; i < 2800; i++) {
+  for (let i = 0; i < 3600; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const v = 40 + Math.floor(Math.random() * 34);
-    ctx.fillStyle = `rgba(${v}, ${v + 4}, ${v + 12}, 0.5)`;
+    const v = 32 + Math.floor(Math.random() * 38);
+    ctx.fillStyle = `rgba(${v}, ${v + 4}, ${v + 12}, 0.45)`;
     ctx.fillRect(x, y, 1.5, 1.5);
   }
-
+  // Subtle wheel wear tracks
+  ctx.fillStyle = 'rgba(20, 24, 32, 0.22)';
+  ctx.fillRect(size * 0.2, 0, size * 0.16, size);
+  ctx.fillRect(size * 0.64, 0, size * 0.16, size);
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
   return tex;
 }
 
-function createGlassFacadeTexture(): THREE.CanvasTexture {
+function createGlassTexture(base: string, tint1: string, tint2: string, cols = 8, rows = 14): THREE.CanvasTexture {
   const size = 256;
   const [canvas, ctx] = makeCanvas(size);
-
-  ctx.fillStyle = '#1e3a5f';
+  ctx.fillStyle = base;
   ctx.fillRect(0, 0, size, size);
-
-  const cols = 8;
-  const rows = 12;
-  const padX = 5;
-  const padY = 4;
   const cw = size / cols;
   const rh = size / rows;
-
   for (let r = 0; r < rows; r++) {
+    // Architectural spandrel band
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.52)';
+    ctx.fillRect(0, r * rh, size, 3);
     for (let c = 0; c < cols; c++) {
-      const lit = Math.random();
-      if (lit > 0.72) {
-        ctx.fillStyle = '#7dd3fc';
-      } else if (lit > 0.4) {
-        ctx.fillStyle = '#38bdf8';
-      } else {
-        ctx.fillStyle = '#0f2744';
-      }
-      ctx.fillRect(c * cw + padX / 2, r * rh + padY / 2, cw - padX, rh - padY);
+      const seed = Math.abs(Math.sin(r * 19.3 + c * 47.1) * 43758.5) % 1;
+      ctx.fillStyle = seed > 0.68 ? tint1 : seed > 0.3 ? tint2 : base;
+      ctx.fillRect(c * cw + 2.5, r * rh + 3.5, cw - 5, rh - 5);
     }
   }
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
   return tex;
 }
 
-function createGlassEmissiveTexture(): THREE.CanvasTexture {
+function createGlassEmissiveTexture(warmth: 'warm' | 'cool', cols = 8, rows = 14): THREE.CanvasTexture {
   const size = 256;
   const [canvas, ctx] = makeCanvas(size);
-
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, size, size);
-
-  const cols = 8;
-  const rows = 12;
-  const padX = 5;
-  const padY = 4;
   const cw = size / cols;
   const rh = size / rows;
-
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const seed = Math.sin(r * 12.9898 + c * 78.233) * 43758.5453;
-      const frac = seed - Math.floor(seed);
-      if (frac > 0.38) {
-        ctx.fillStyle = frac > 0.78 ? '#fef08a' : frac > 0.58 ? '#bae6fd' : '#fde68a';
-        ctx.fillRect(c * cw + padX / 2, r * rh + padY / 2, cw - padX, rh - padY);
+      const seed = Math.abs(Math.sin(r * 12.9898 + c * 78.233) * 43758.5453) % 1;
+      if (seed > 0.44) {
+        if (warmth === 'warm') {
+          ctx.fillStyle = seed > 0.78 ? '#fef08a' : seed > 0.6 ? '#fde68a' : '#fed7aa';
+        } else {
+          ctx.fillStyle = seed > 0.8 ? '#fef08a' : seed > 0.6 ? '#bae6fd' : '#e0f2fe';
+        }
+        ctx.fillRect(c * cw + 2.5, r * rh + 3.5, cw - 5, rh - 5);
       }
     }
   }
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
   return tex;
 }
 
 function createConcreteTexture(): THREE.CanvasTexture {
   const size = 128;
   const [canvas, ctx] = makeCanvas(size);
-  ctx.fillStyle = '#b9c0c7';
+  ctx.fillStyle = '#c4cbd2';
   ctx.fillRect(0, 0, size, size);
-
-  for (let i = 0; i < 1200; i++) {
+  for (let i = 0; i < 1400; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const shade = 165 + Math.floor(Math.random() * 40);
+    const shade = 175 + Math.floor(Math.random() * 40);
     ctx.fillStyle = `rgba(${shade}, ${shade + 2}, ${shade + 4}, 0.35)`;
     ctx.fillRect(x, y, 2, 2);
   }
-  ctx.strokeStyle = 'rgba(110, 120, 130, 0.28)';
+  ctx.strokeStyle = 'rgba(100, 112, 124, 0.28)';
   ctx.lineWidth = 2;
   ctx.strokeRect(2, 2, size - 4, size - 4);
   ctx.beginPath();
@@ -156,11 +128,50 @@ function createConcreteTexture(): THREE.CanvasTexture {
   ctx.moveTo(0, size / 2);
   ctx.lineTo(size, size / 2);
   ctx.stroke();
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  return tex;
+}
+
+function createBrickTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size);
+  ctx.fillStyle = '#9ca3af';
+  ctx.fillRect(0, 0, size, size);
+  const bh = 12;
+  const bw = 24;
+  for (let row = 0; row < size / bh + 1; row++) {
+    const offset = (row % 2) * (bw / 2);
+    for (let col = -1; col < size / bw + 1; col++) {
+      const shade = Math.floor(Math.random() * 28);
+      ctx.fillStyle = `rgb(${168 + shade}, ${96 + Math.floor(shade * 0.6)}, ${76 + Math.floor(shade * 0.5)})`;
+      ctx.fillRect(col * bw + offset + 1, row * bh + 1, bw - 2, bh - 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWaterBumpTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 420; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const w = 10 + Math.random() * 22;
+    const b = 100 + Math.floor(Math.random() * 70);
+    ctx.fillStyle = `rgba(${b},${b},${b},0.3)`;
+    ctx.fillRect(x, y, w, 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(28, 28);
   return tex;
 }
 
@@ -168,8 +179,13 @@ export interface SharedTextures {
   grass: THREE.CanvasTexture;
   asphalt: THREE.CanvasTexture;
   concrete: THREE.CanvasTexture;
-  glassFacade: THREE.CanvasTexture;
-  glassEmissive: THREE.CanvasTexture;
+  brick: THREE.CanvasTexture;
+  waterBump: THREE.CanvasTexture;
+  glassOffice: THREE.CanvasTexture;
+  glassDark: THREE.CanvasTexture;
+  glassRes: THREE.CanvasTexture;
+  glassEmissiveCool: THREE.CanvasTexture;
+  glassEmissiveWarm: THREE.CanvasTexture;
 }
 
 let cachedTextures: SharedTextures | null = null;
@@ -180,15 +196,19 @@ export function getSharedTextures(): SharedTextures {
       grass: createGrassTexture(),
       asphalt: createAsphaltTexture(),
       concrete: createConcreteTexture(),
-      glassFacade: createGlassFacadeTexture(),
-      glassEmissive: createGlassEmissiveTexture(),
+      brick: createBrickTexture(),
+      waterBump: createWaterBumpTexture(),
+      glassOffice: createGlassTexture('#183654', '#7dd3fc', '#38bdf8', 8, 14),
+      glassDark: createGlassTexture('#0e1726', '#60a5fa', '#2563eb', 10, 18),
+      glassRes: createGlassTexture('#334155', '#e2e8f0', '#94a3b8', 6, 12),
+      glassEmissiveCool: createGlassEmissiveTexture('cool', 8, 14),
+      glassEmissiveWarm: createGlassEmissiveTexture('warm', 6, 12),
     };
   }
   return cachedTextures;
 }
 
 export function computeNightFactor(timeOfDay: number): number {
-  // 0 = full bright day (08..16), 1 = full night (21..04.5)
   const t = ((timeOfDay % 24) + 24) % 24;
   if (t >= 8 && t <= 16.5) return 0;
   if (t >= 20.5 || t <= 4.5) return 1;

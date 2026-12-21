@@ -7,10 +7,7 @@ export const HowToPlayModal: React.FC = () => {
   if (!state.helpOpen) return null;
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={() => dispatch({ type: 'TOGGLE_HELP', open: false })}
-    >
+    <div className="modal-backdrop" onClick={() => dispatch({ type: 'TOGGLE_HELP', open: false })}>
       <div className="modal-card modal-md" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-title-row">
@@ -28,65 +25,48 @@ export const HowToPlayModal: React.FC = () => {
 
         <div className="help-sections">
           <div className="help-block">
-            <h4>
-              <Mouse size={15} /> Mouse & Camera Controls
-            </h4>
+            <h4><Mouse size={15} /> Construction &amp; Camera</h4>
             <ul>
-              <li>
-                <strong>Left-Click (Build Mode):</strong> Place selected road or building on a green tile.
-              </li>
-              <li>
-                <strong>Left-Click (Select Mode):</strong> Inspect a placed building or drag to orbit camera.
-              </li>
-              <li>
-                <strong>Right-Drag:</strong> Orbit camera in Build Mode (or pan in Select Mode).
-              </li>
-              <li>
-                <strong>Middle-Drag / WASD / Arrow Keys:</strong> Pan across the city island.
-              </li>
-              <li>
-                <strong>Scroll Wheel:</strong> Zoom in and out smoothly.
-              </li>
+              <li><strong>Click &amp; Drag (Roads / Rail):</strong> Draws crisp L-shaped roads and automatically forms bridges over water!</li>
+              <li><strong>Click &amp; Drag (Zoning / Districts):</strong> Paints rectangular zones or district boundaries.</li>
+              <li><strong>Right-Drag (Build Mode) / Left-Drag (Select Mode):</strong> Smoothly orbit the 3D camera.</li>
+              <li><strong>Middle-Drag / WASD / Arrow Keys:</strong> Pan across the 48×48 world.</li>
+              <li><strong>Scroll Wheel:</strong> Zoom from aerial overview down to street level.</li>
             </ul>
           </div>
 
           <div className="help-block">
-            <h4>
-              <Keyboard size={15} /> Keyboard Shortcuts
-            </h4>
+            <h4><Keyboard size={15} /> Keyboard Shortcuts</h4>
             <div className="shortcut-grid">
-              <span><kbd>R</kbd> Rotate building</span>
-              <span><kbd>B</kbd> Bulldoze tool</span>
-              <span><kbd>V</kbd> Select / Inspect</span>
-              <span><kbd>G</kbd> Toggle grid</span>
-              <span><kbd>Space</kbd> Pause / Resume</span>
-              <span><kbd>1 / 2 / 3</kbd> Speed 1x / 2x / 4x</span>
-              <span><kbd>C</kbd> Reset camera</span>
-              <span><kbd>Ctrl+S</kbd> Save city</span>
-              <span><kbd>Esc</kbd> Cancel / Menu</span>
+              <span><kbd>R</kbd> Rotate</span>
+              <span><kbd>V</kbd> Select</span>
+              <span><kbd>B</kbd> Bulldoze</span>
+              <span><kbd>M</kbd> Management</span>
+              <span><kbd>T</kbd> Traffic Map</span>
+              <span><kbd>G</kbd> Grid</span>
+              <span><kbd>Space</kbd> Pause</span>
+              <span><kbd>1/2/3</kbd> Speed 1x/2x/4x</span>
+              <span><kbd>C</kbd> Reset Cam</span>
+              <span><kbd>Ctrl+S</kbd> Save</span>
+              <span><kbd>Esc</kbd> Cancel/Menu</span>
             </div>
           </div>
 
           <div className="help-block">
-            <h4>
-              <Sparkles size={15} /> Mayor&apos;s Strategy Tips
-            </h4>
+            <h4><Sparkles size={15} /> City Growth Tips</h4>
             <ul>
-              <li>Start with a road spine. Buildings next to roads operate at <strong>100% efficiency</strong>.</li>
-              <li>Keep <strong>industrial buildings</strong> slightly away from homes to limit pollution.</li>
-              <li>Place <strong>parks, plazas, clinics, and fire stations</strong> near homes to boost happiness and taxes.</li>
-              <li>Each <strong>day ticks every 5 seconds</strong> at 1x speed. Balance upkeep costs with steady revenue.</li>
-              <li>Hit milestones to unlock <strong>5 city stages</strong> and earn bonus treasury grants!</li>
+              <li>Connect <strong>Power</strong> (Wind/Solar/Plant) and <strong>Water</strong> early so zoned buildings grow smoothly.</li>
+              <li>Watch the <strong>R / C / I / O demand bars</strong> in the top HUD to balance housing and jobs.</li>
+              <li>Keep <strong>heavy industry</strong> downwind and plant forests/parks near homes to lift land value.</li>
+              <li>Upgrade roads to avenues/boulevards and add <strong>Bus, Metro &amp; Rail</strong> to stop congestion.</li>
+              <li>Unlock additional land sectors in <strong>Management → Districts</strong> as your skyline expands!</li>
             </ul>
           </div>
         </div>
 
         <div className="modal-actions">
-          <button
-            className="btn btn-primary"
-            onClick={() => dispatch({ type: 'TOGGLE_HELP', open: false })}
-          >
-            Got It
+          <button className="btn btn-primary" onClick={() => dispatch({ type: 'TOGGLE_HELP', open: false })}>
+            Let&apos;s Build
           </button>
         </div>
       </div>

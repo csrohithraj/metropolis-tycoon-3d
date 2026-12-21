@@ -1,25 +1,57 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
 import { BUILDING_CATALOG } from '../data/buildings';
 import { AUTO_SAVE_INTERVAL_MS, SIMULATION_TICK_MS } from '../data/constants';
-import { deleteSavedGame, hasSavedGame, loadGameFromStorage, saveGameToStorage } from '../storage/saveManager';
+import {
+  deleteSavedGame,
+  hasSavedGame,
+  listSaveSlots,
+  loadGameFromStorage,
+  saveGameToStorage,
+} from '../storage/saveManager';
 import { gameAudio } from '../systems/audio';
 import { canPlaceAt } from '../systems/grid';
-import { BuildingTypeId, GameSettings, GameState, SimulationSpeed, ToolMode } from '../types/game';
+import {
+  BuildingTypeId,
+  GameMode,
+  GameSettings,
+  GameState,
+  MapId,
+  SandboxOptions,
+  SaveSlotSummary,
+  SimulationSpeed,
+  ToolMode,
+  ZoneType,
+} from '../types/game';
 import { GameAction, gameReducer } from './gameReducer';
 import { createInitialGameState, makeNotification } from './initialState';
+
+interface NewGameConfig {
+  mode?: GameMode;
+  mapId?: MapId;
+  scenarioId?: string | null;
+  cityName?: string;
+  sandboxOptions?: SandboxOptions;
+  activeSlot?: number;
+}
 
 interface GameContextValue {
   state: GameState;
   dispatch: React.Dispatch<GameAction>;
-  startNewGame: () => void;
-  continueGame: () => boolean;
-  saveGame: (silent?: boolean) => boolean;
-  loadGame: () => boolean;
-  resetAndDeleteSave: () => void;
+  startNewGame: (config?: NewGameConfig) => void;
+  continueGame: (slot?: number) => boolean;
+  saveGame: (silent?: boolean, slot?: number) => boolean;
+  loadGame: (slot?: number) => boolean;
+  deleteSlot: (slot: number) => void;
+  getSaveSlots: () => SaveSlotSummary[];
   placeAt: (gx: number, gz: number) => void;
+  placeRoadDrag: (start: { gx: number; gz: number }, end: { gx: number; gz: number }) => void;
+  paintZoneRect: (start: { gx: number; gz: number }, end: { gx: number; gz: number }) => void;
+  paintDistrictRect: (start: { gx: number; gz: number }, end: { gx: number; gz: number }) => void;
   demolishAt: (gx: number, gz: number) => void;
   demolishEntity: (entityId: string) => void;
+  upgradeEntity: (entityId: string) => void;
   selectBuildType: (type: BuildingTypeId | null) => void;
+  selectZoneType: (zone: ZoneType) => void;
   setToolMode: (mode: ToolMode) => void;
   setSpeed: (speed: SimulationSpeed) => void;
   updateSettings: (patch: Partial<GameSettings>) => void;
@@ -33,15 +65,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [state, dispatch] = useReducer(gameReducer, undefined, () => createInitialGameState());
   const stateRef = useRef(state);
   stateRef.current = state;
-
   const prevStageRef = useRef(state.currentStage);
 
-  // Sync audio preferences
   useEffect(() => {
-    gameAudio.configure(state.settings.soundEnabled, state.settings.soundVolume);
-  }, [state.settings.soundEnabled, state.settings.soundVolume]);
+    gameAudio.configure(
+      state.settings.soundEnabled,
+      state.settings.soundVolume,
+      state.settings.sfxVolume,
+      state.settings.ambientVolume,
+      state.settings.weather
+    );
+  }, [
+    state.settings.soundEnabled,
+    state.settings.soundVolume,
+    state.settings.sfxVolume,
+    state.settings.ambientVolume,
+    state.settings.weather,
+  ]);
 
-  // Play celebratory fanfare when stage increases
   useEffect(() => {
     if (state.currentStage > prevStageRef.current && state.screen === 'playing') {
       gameAudio.playMilestone();
@@ -49,57 +90,51 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     prevStageRef.current = state.currentStage;
   }, [state.currentStage, state.screen]);
 
-  // Check if a valid save exists on mount
   useEffect(() => {
     dispatch({ type: 'SET_HAS_SAVE', hasSave: hasSavedGame() });
   }, []);
 
-  // Simulation loop (no duplicate timers; cleanly restarts on speed/screen/pause changes)
+  // Main simulation loop
   useEffect(() => {
-    if (state.screen !== 'playing' || state.speed === 0 || state.pausedMenuOpen) {
-      return;
-    }
-
-    const intervalMs = Math.max(800, Math.round(SIMULATION_TICK_MS / state.speed));
+    if (state.screen !== 'playing' || state.speed === 0 || state.pausedMenuOpen) return;
+    const intervalMs = Math.max(700, Math.round(SIMULATION_TICK_MS / state.speed));
     const timer = window.setInterval(() => {
       dispatch({ type: 'SIMULATION_TICK' });
     }, intervalMs);
-
     return () => window.clearInterval(timer);
   }, [state.screen, state.speed, state.pausedMenuOpen]);
 
-  // Gentle day/night clock advancement (does not cause rapid React churn)
+  // Smooth day/night clock progression
   useEffect(() => {
     if (state.screen !== 'playing' || !state.settings.autoDayNight || state.pausedMenuOpen || state.speed === 0) {
       return;
     }
     const timer = window.setInterval(() => {
-      // Full 24h cycle takes ~240s at 1x speed
-      const deltaHours = 0.08 * Math.min(2, state.speed);
-      dispatch({ type: 'SET_TIME_OF_DAY', timeOfDay: stateRef.current.settings.timeOfDay + deltaHours });
-    }, 800);
+      const delta = 0.085 * Math.min(2.2, state.speed);
+      dispatch({ type: 'SET_TIME_OF_DAY', timeOfDay: stateRef.current.settings.timeOfDay + delta });
+    }, 900);
     return () => window.clearInterval(timer);
   }, [state.screen, state.settings.autoDayNight, state.pausedMenuOpen, state.speed]);
 
-  // Autosave loop
+  // Autosave
   useEffect(() => {
     if (state.screen !== 'playing' || !state.settings.autoSave) return;
     const timer = window.setInterval(() => {
-      const current = stateRef.current;
-      if (current.screen !== 'playing' || current.entities.length === 0) return;
-      const result = saveGameToStorage(current);
-      dispatch({ type: 'SET_SAVE_RESULT', ok: result.ok, savedAt: result.savedAt, silent: true, error: result.error });
+      const cur = stateRef.current;
+      if (cur.screen !== 'playing' || (cur.entities.length === 0 && Object.keys(cur.zones).length === 0)) return;
+      const res = saveGameToStorage(cur, cur.activeSlot);
+      dispatch({ type: 'SET_SAVE_RESULT', ok: res.ok, savedAt: res.savedAt, silent: true, error: res.error, slot: cur.activeSlot });
     }, AUTO_SAVE_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [state.screen, state.settings.autoSave]);
 
-  // Auto-dismiss transient notifications after 5.5s
+  // Auto-dismiss toasts
   useEffect(() => {
     if (state.notifications.length === 0) return;
     const timer = window.setInterval(() => {
       const now = Date.now();
       for (const n of stateRef.current.notifications) {
-        const ttl = n.type === 'milestone' ? 8500 : 5200;
+        const ttl = n.type === 'milestone' ? 7800 : 4800;
         if (now - n.createdAt > ttl) {
           dispatch({ type: 'DISMISS_NOTIFICATION', id: n.id });
         }
@@ -108,86 +143,96 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.clearInterval(timer);
   }, [state.notifications.length]);
 
-  const startNewGame = useCallback(() => {
+  const startNewGame = useCallback((config?: NewGameConfig) => {
     gameAudio.playClick();
     gameAudio.startAmbient();
-    prevStageRef.current = 1;
-    dispatch({ type: 'START_NEW_GAME' });
+    prevStageRef.current = config?.mode === 'sandbox' ? 6 : 1;
+    dispatch({ type: 'START_NEW_GAME', config });
   }, []);
 
-  const saveGame = useCallback((silent = false) => {
-    const result = saveGameToStorage(stateRef.current);
+  const saveGame = useCallback((silent = false, slot?: number) => {
+    const targetSlot = slot ?? stateRef.current.activeSlot;
+    const res = saveGameToStorage(stateRef.current, targetSlot);
     if (!silent) {
-      if (result.ok) gameAudio.playSave();
+      if (res.ok) gameAudio.playSave();
       else gameAudio.playError();
     }
-    dispatch({ type: 'SET_SAVE_RESULT', ok: result.ok, savedAt: result.savedAt, silent, error: result.error });
-    return result.ok;
+    dispatch({ type: 'SET_SAVE_RESULT', ok: res.ok, savedAt: res.savedAt, silent, error: res.error, slot: targetSlot });
+    return res.ok;
   }, []);
 
-  const loadGame = useCallback(() => {
-    const { data, corrupted } = loadGameFromStorage();
+  const loadGame = useCallback((slot?: number) => {
+    const { data, corrupted, migrated, slot: loadedSlot } = loadGameFromStorage(slot);
     if (corrupted) {
       gameAudio.playError();
       dispatch({
         type: 'ADD_NOTIFICATION',
-        notification: makeNotification(
-          'error',
-          'Corrupted Save',
-          'The saved city data could not be read safely. Starting fresh is recommended.'
-        ),
+        notification: makeNotification('error', 'Corrupted Save', 'Saved data could not be read safely.'),
       });
-      dispatch({ type: 'SET_HAS_SAVE', hasSave: false });
       return false;
     }
     if (!data) {
       dispatch({
         type: 'ADD_NOTIFICATION',
-        notification: makeNotification('warning', 'No Save Found', 'No saved city was found in browser storage.'),
+        notification: makeNotification('warning', 'No Save Found', 'No saved city exists in this slot.'),
       });
-      dispatch({ type: 'SET_HAS_SAVE', hasSave: false });
       return false;
     }
     gameAudio.playSave();
     gameAudio.startAmbient();
     prevStageRef.current = data.currentStage;
-    dispatch({ type: 'LOAD_SAVE', save: data });
+    dispatch({ type: 'LOAD_SAVE', save: data, slot: loadedSlot, migrated });
     return true;
   }, []);
 
-  const continueGame = useCallback(() => loadGame(), [loadGame]);
+  const continueGame = useCallback((slot?: number) => loadGame(slot), [loadGame]);
 
-  const resetAndDeleteSave = useCallback(() => {
-    deleteSavedGame();
-    prevStageRef.current = 1;
-    dispatch({ type: 'SET_HAS_SAVE', hasSave: false });
-    dispatch({ type: 'START_NEW_GAME' });
+  const deleteSlot = useCallback((slot: number) => {
+    deleteSavedGame(slot);
+    dispatch({ type: 'SET_HAS_SAVE', hasSave: hasSavedGame() });
   }, []);
 
-  const placeAt = useCallback((gx: number, gz: number) => {
-    const current = stateRef.current;
-    if (!current.selectedBuildType) return;
-    const def = BUILDING_CATALOG[current.selectedBuildType];
-    const check = canPlaceAt(gx, gz, current.entities);
-    const unlocked = current.unlockedStages.includes(def.unlockStage);
-    const canAfford = current.money >= def.cost;
+  const getSaveSlots = useCallback(() => listSaveSlots(), []);
 
-    if (!check.valid || !unlocked || !canAfford) {
-      gameAudio.playError();
-    } else {
-      gameAudio.playPlace(Boolean(def.isRoad));
-    }
+  const placeAt = useCallback((gx: number, gz: number) => {
+    const cur = stateRef.current;
+    if (!cur.selectedBuildType) return;
+    const def = BUILDING_CATALOG[cur.selectedBuildType];
+    const check = canPlaceAt(
+      gx,
+      gz,
+      cur.entities,
+      cur.mapId,
+      cur.unlockedSectors,
+      Boolean(def.isBridgeCapable),
+      Boolean(def.isRoad),
+      def.id
+    );
+    const unlocked = (cur.mode === 'sandbox' && cur.sandboxOptions.unlockAllBuildings) || cur.unlockedStages.includes(def.unlockStage);
+    const affordable = (cur.mode === 'sandbox' && cur.sandboxOptions.unlimitedMoney) || cur.money >= def.cost;
+    if (!check.valid || !unlocked || !affordable) gameAudio.playError();
+    else gameAudio.playPlace(Boolean(def.isRoad || def.isRail));
     dispatch({ type: 'PLACE_ENTITY', gx, gz });
   }, []);
 
+  const placeRoadDrag = useCallback((start: { gx: number; gz: number }, end: { gx: number; gz: number }) => {
+    gameAudio.playPlace(true);
+    dispatch({ type: 'PLACE_ROAD_DRAG', start, end });
+  }, []);
+
+  const paintZoneRect = useCallback((start: { gx: number; gz: number }, end: { gx: number; gz: number }) => {
+    gameAudio.playZone();
+    dispatch({ type: 'PAINT_ZONE_RECT', start, end });
+  }, []);
+
+  const paintDistrictRect = useCallback((start: { gx: number; gz: number }, end: { gx: number; gz: number }) => {
+    gameAudio.playZone();
+    dispatch({ type: 'PAINT_DISTRICT_RECT', start, end });
+  }, []);
+
   const demolishAt = useCallback((gx: number, gz: number) => {
-    const target = stateRef.current.entities.find((e) => e.gx === gx && e.gz === gz);
-    if (!target) {
-      gameAudio.playError();
-      return;
-    }
     gameAudio.playDemolish();
-    dispatch({ type: 'DEMOLISH_ENTITY', entityId: target.id });
+    dispatch({ type: 'DEMOLISH_AT', gx, gz });
   }, []);
 
   const demolishEntity = useCallback((entityId: string) => {
@@ -195,9 +240,19 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     dispatch({ type: 'DEMOLISH_ENTITY', entityId });
   }, []);
 
+  const upgradeEntity = useCallback((entityId: string) => {
+    gameAudio.playUpgrade();
+    dispatch({ type: 'UPGRADE_ENTITY', entityId });
+  }, []);
+
   const selectBuildType = useCallback((type: BuildingTypeId | null) => {
     gameAudio.playClick();
     dispatch({ type: 'SELECT_BUILD_TYPE', buildType: type });
+  }, []);
+
+  const selectZoneType = useCallback((zone: ZoneType) => {
+    gameAudio.playClick();
+    dispatch({ type: 'SELECT_ZONE_TYPE', zoneType: zone });
   }, []);
 
   const setToolMode = useCallback((mode: ToolMode) => {
@@ -227,56 +282,42 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      const current = stateRef.current;
-
-      if (current.screen !== 'playing') return;
-
-      if (e.key === 'Escape') {
-        if (current.settingsOpen) {
-          dispatch({ type: 'TOGGLE_SETTINGS', open: false });
-        } else if (current.helpOpen) {
-          dispatch({ type: 'TOGGLE_HELP', open: false });
-        } else if (current.milestonesOpen) {
-          dispatch({ type: 'TOGGLE_MILESTONES', open: false });
-        } else if (current.toolMode === 'build' || current.toolMode === 'bulldoze') {
-          dispatch({ type: 'SET_TOOL_MODE', mode: 'select' });
-        } else if (current.selectedEntityId) {
-          dispatch({ type: 'SELECT_ENTITY', entityId: null });
-        } else {
-          dispatch({ type: 'TOGGLE_PAUSE_MENU' });
-        }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
         return;
       }
+      const cur = stateRef.current;
+      if (cur.screen !== 'playing') return;
 
-      if (e.key === 'r' || e.key === 'R') {
-        if (current.toolMode === 'build') {
-          e.preventDefault();
-          rotateBuild();
-        }
-      } else if (e.key === 'b' || e.key === 'B') {
-        setToolMode('bulldoze');
-      } else if (e.key === 'v' || e.key === 'V') {
-        setToolMode('select');
-      } else if (e.key === 'g' || e.key === 'G') {
-        updateSettings({ showGrid: !current.settings.showGrid });
-      } else if (e.key === ' ') {
+      if (e.key === 'Escape') {
+        if (cur.settingsOpen) dispatch({ type: 'TOGGLE_SETTINGS', open: false });
+        else if (cur.helpOpen) dispatch({ type: 'TOGGLE_HELP', open: false });
+        else if (cur.creditsOpen) dispatch({ type: 'TOGGLE_CREDITS', open: false });
+        else if (cur.managementOpen) dispatch({ type: 'TOGGLE_MANAGEMENT', open: false });
+        else if (cur.toolMode !== 'select') dispatch({ type: 'SET_TOOL_MODE', mode: 'select' });
+        else if (cur.selectedEntityId) dispatch({ type: 'SELECT_ENTITY', entityId: null });
+        else dispatch({ type: 'TOGGLE_PAUSE_MENU' });
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (k === 'r' && (cur.toolMode === 'build' || cur.toolMode === 'road_drag')) {
         e.preventDefault();
-        setSpeed(current.speed === 0 ? 1 : 0);
-      } else if (e.key === '1') {
-        setSpeed(1);
-      } else if (e.key === '2') {
-        setSpeed(2);
-      } else if (e.key === '3') {
-        setSpeed(4);
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+        rotateBuild();
+      } else if (k === 'b') setToolMode('bulldoze');
+      else if (k === 'v') setToolMode('select');
+      else if (k === 'g') updateSettings({ showGrid: !cur.settings.showGrid });
+      else if (e.key === ' ') {
+        e.preventDefault();
+        setSpeed(cur.speed === 0 ? 1 : 0);
+      } else if (e.key === '1') setSpeed(1);
+      else if (e.key === '2') setSpeed(2);
+      else if (e.key === '3') setSpeed(4);
+      else if ((e.ctrlKey || e.metaKey) && k === 's') {
         e.preventDefault();
         saveGame(false);
-      } else if (e.key === 'c' || e.key === 'C') {
-        resetCamera();
-      }
+      } else if (k === 'c') resetCamera();
+      else if (k === 'm') dispatch({ type: 'TOGGLE_MANAGEMENT' });
+      else if (k === 't') dispatch({ type: 'SET_OVERLAY', overlay: cur.overlayMode === 'traffic' ? 'none' : 'traffic' });
     };
-
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [resetCamera, rotateBuild, saveGame, setSpeed, setToolMode, updateSettings]);
@@ -289,11 +330,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       continueGame,
       saveGame,
       loadGame,
-      resetAndDeleteSave,
+      deleteSlot,
+      getSaveSlots,
       placeAt,
+      placeRoadDrag,
+      paintZoneRect,
+      paintDistrictRect,
       demolishAt,
       demolishEntity,
+      upgradeEntity,
       selectBuildType,
+      selectZoneType,
       setToolMode,
       setSpeed,
       updateSettings,
@@ -306,11 +353,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       continueGame,
       saveGame,
       loadGame,
-      resetAndDeleteSave,
+      deleteSlot,
+      getSaveSlots,
       placeAt,
+      placeRoadDrag,
+      paintZoneRect,
+      paintDistrictRect,
       demolishAt,
       demolishEntity,
+      upgradeEntity,
       selectBuildType,
+      selectZoneType,
       setToolMode,
       setSpeed,
       updateSettings,
