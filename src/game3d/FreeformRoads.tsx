@@ -1,0 +1,329 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import * as THREE from 'three';
+import { getRoadProfile } from '../data/roadProfiles';
+import { OverlayMode } from '../types/game';
+import { RoadNetwork, RoadSegment, Vec3 } from '../types/construction';
+import {
+  buildJunctionGeometries,
+  buildRoadSegmentGeometries,
+  JunctionGeometries,
+  RoadSegmentGeometries,
+} from '../construction/roadMeshBuilder';
+import { getSharedTextures } from './textures';
+
+interface FreeformRoadsProps {
+  network: RoadNetwork;
+  nightFactor: number;
+  selectedSegmentId: string | null;
+  overlayMode: OverlayMode;
+  roadCongestion: Record<string, number>;
+}
+
+function getTrafficOverlayColor(congestion: number, fallback: string): string {
+  if (congestion > 0.72) return '#ef4444';
+  if (congestion > 0.42) return '#f59e0b';
+  if (congestion > 0.15) return '#22c55e';
+  return fallback;
+}
+
+const BuiltSegmentMeshes: React.FC<{
+  seg: RoadSegment;
+  geo: RoadSegmentGeometries;
+  selected: boolean;
+  overlayMode: OverlayMode;
+  congestion: number;
+  asphaltMap: THREE.CanvasTexture;
+}> = React.memo(({ seg, geo, selected, overlayMode, congestion, asphaltMap }) => {
+  const profile = getRoadProfile(seg.type);
+  const isRail = seg.type === 'rail_track';
+  const baseAsphalt = selected
+    ? '#38bdf8'
+    : overlayMode === 'traffic' && !isRail
+      ? getTrafficOverlayColor(congestion, '#22c55e')
+      : profile.asphaltColor;
+
+  return (
+    <group>
+      {/* Continuous Asphalt / Promenade / Rail Bed Ribbon */}
+      <mesh geometry={geo.asphaltGeo} receiveShadow>
+        <meshStandardMaterial
+          color={baseAsphalt}
+          map={overlayMode === 'traffic' || selected || profile.isPedestrian ? undefined : asphaltMap}
+          roughness={isRail ? 0.92 : profile.isPedestrian ? 0.85 : 0.88}
+          metalness={isRail ? 0.18 : 0.05}
+          emissive={selected ? '#0ea5e9' : '#000000'}
+          emissiveIntensity={selected ? 0.42 : 0}
+        />
+      </mesh>
+
+      {/* Raised Sidewalks */}
+      <mesh geometry={geo.sidewalkGeo} receiveShadow>
+        <meshStandardMaterial
+          color={selected ? '#bae6fd' : profile.sidewalkColor}
+          roughness={0.86}
+          metalness={0.02}
+        />
+      </mesh>
+
+      {/* Curb faces & outer terrain-hugging skirts */}
+      <mesh geometry={geo.curbGeo} receiveShadow>
+        <meshStandardMaterial color={selected ? '#7dd3fc' : '#8b95a5'} roughness={0.9} />
+      </mesh>
+
+      {/* Raised Median (green boulevard strip or highway concrete barrier) */}
+      {geo.medianGeo && (
+        <mesh geometry={geo.medianGeo} receiveShadow>
+          <meshStandardMaterial
+            color={profile.hasMedianBarrier ? '#94a3b8' : '#4d7c4f'}
+            roughness={profile.hasMedianBarrier ? 0.85 : 0.95}
+          />
+        </mesh>
+      )}
+
+      {/* Dashed Lane & Center Double-Yellow Markings */}
+      {geo.markingGeo && (
+        <mesh geometry={geo.markingGeo}>
+          <meshStandardMaterial
+            color={profile.hasCenterDoubleYellow && seg.medianWidth <= 0.08 ? '#facc15' : '#f1f5f9'}
+            roughness={0.62}
+            emissive={profile.hasCenterDoubleYellow && seg.medianWidth <= 0.08 ? '#713f12' : '#000000'}
+            emissiveIntensity={0.08}
+          />
+        </mesh>
+      )}
+
+      {/* Bridge Under-Deck Slab */}
+      {geo.bridgeDeckGeo && (
+        <mesh geometry={geo.bridgeDeckGeo} castShadow receiveShadow>
+          <meshStandardMaterial color="#64748b" roughness={0.88} />
+        </mesh>
+      )}
+    </group>
+  );
+});
+
+const InstancedMatrixMesh: React.FC<{
+  matrices: THREE.Matrix4[];
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+}> = ({ matrices, geometry, material, castShadow = false, receiveShadow = false }) => {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+
+  useLayoutEffect(() => {
+    const inst = meshRef.current;
+    if (!inst) return;
+    for (let i = 0; i < matrices.length; i++) {
+      inst.setMatrixAt(i, matrices[i]);
+    }
+    inst.count = matrices.length;
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+  }, [matrices]);
+
+  if (matrices.length === 0) return null;
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[geometry, material, matrices.length]}
+      castShadow={castShadow}
+      receiveShadow={receiveShadow}
+      frustumCulled={false}
+    />
+  );
+};
+
+export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
+  network,
+  nightFactor,
+  selectedSegmentId,
+  overlayMode,
+  roadCongestion,
+}) => {
+  const textures = useMemo(() => getSharedTextures(), []);
+
+  // Build all segment & junction BufferGeometries and dispose cleanly when network changes
+  const built = useMemo(() => {
+    const segEntries: Array<{ seg: RoadSegment; geo: RoadSegmentGeometries }> = [];
+    const juncEntries: Array<{ id: string; geo: JunctionGeometries }> = [];
+
+    const allLampPoles: THREE.Matrix4[] = [];
+    const allLampBulbs: THREE.Matrix4[] = [];
+    const allTreeTrunks: THREE.Matrix4[] = [];
+    const allTreeCrowns: THREE.Matrix4[] = [];
+    const allPiers: THREE.Matrix4[] = [];
+    const allCrosswalks: THREE.Matrix4[] = [];
+    const allSignals: Array<{ pos: Vec3; rotY: number }> = [];
+
+    const poleOffset = new THREE.Matrix4().makeTranslation(0, 0.72, 0);
+    const bulbOffset = new THREE.Matrix4().makeTranslation(0, 1.42, 0.24);
+    const trunkOffset = new THREE.Matrix4().makeTranslation(0, 0.28, 0);
+    const crownOffset = new THREE.Matrix4().makeTranslation(0, 0.68, 0);
+
+    for (const seg of Object.values(network.segments)) {
+      const geo = buildRoadSegmentGeometries(seg, network);
+      segEntries.push({ seg, geo });
+
+      for (const m of geo.lamps) {
+        allLampPoles.push(new THREE.Matrix4().multiplyMatrices(m, poleOffset));
+        allLampBulbs.push(new THREE.Matrix4().multiplyMatrices(m, bulbOffset));
+      }
+      for (const m of geo.medianTrees) {
+        allTreeTrunks.push(new THREE.Matrix4().multiplyMatrices(m, trunkOffset));
+        allTreeCrowns.push(new THREE.Matrix4().multiplyMatrices(m, crownOffset));
+      }
+      allPiers.push(...geo.bridgePiers);
+      allCrosswalks.push(...geo.crosswalkMatrices);
+    }
+
+    for (const node of Object.values(network.nodes)) {
+      const jgeo = buildJunctionGeometries(node, network);
+      if (jgeo) {
+        juncEntries.push({ id: node.id, geo: jgeo });
+        allSignals.push(...jgeo.signalPositions);
+      }
+    }
+
+    return {
+      segEntries,
+      juncEntries,
+      allLampPoles,
+      allLampBulbs,
+      allTreeTrunks,
+      allTreeCrowns,
+      allPiers,
+      allCrosswalks,
+      allSignals,
+    };
+  }, [network]);
+
+  useEffect(() => {
+    return () => {
+      for (const { geo } of built.segEntries) {
+        geo.asphaltGeo.dispose();
+        geo.sidewalkGeo.dispose();
+        geo.curbGeo.dispose();
+        geo.medianGeo?.dispose();
+        geo.markingGeo?.dispose();
+        geo.bridgeDeckGeo?.dispose();
+      }
+      for (const { geo } of built.juncEntries) {
+        geo.asphaltGeo.dispose();
+        geo.sidewalkGeo.dispose();
+      }
+    };
+  }, [built]);
+
+  // Shared instanced prop geometries & materials (single draw call per prop class!)
+  const shared = useMemo(() => {
+    const poleGeo = new THREE.CylinderGeometry(0.032, 0.044, 1.44, 6);
+    const bulbGeo = new THREE.SphereGeometry(0.075, 7, 7);
+    const trunkGeo = new THREE.CylinderGeometry(0.055, 0.08, 0.56, 6);
+    const crownGeo = new THREE.IcosahedronGeometry(0.32, 0);
+    const pierGeo = new THREE.BoxGeometry(0.55, 2.7, 0.48);
+    const crosswalkGeo = new THREE.BoxGeometry(1, 1, 1);
+
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.65, roughness: 0.4 });
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: '#fef3c7',
+      emissive: '#fde68a',
+      emissiveIntensity: 0.1,
+      roughness: 0.25,
+    });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.92 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: '#2f7a4b', roughness: 0.88 });
+    const pierMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
+    const crosswalkMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.7 });
+
+    return { poleGeo, bulbGeo, trunkGeo, crownGeo, pierGeo, crosswalkGeo, poleMat, bulbMat, trunkMat, crownMat, pierMat, crosswalkMat };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      shared.poleGeo.dispose();
+      shared.bulbGeo.dispose();
+      shared.trunkGeo.dispose();
+      shared.crownGeo.dispose();
+      shared.pierGeo.dispose();
+      shared.crosswalkGeo.dispose();
+      shared.poleMat.dispose();
+      shared.bulbMat.dispose();
+      shared.trunkMat.dispose();
+      shared.crownMat.dispose();
+      shared.pierMat.dispose();
+      shared.crosswalkMat.dispose();
+    };
+  }, [shared]);
+
+  useEffect(() => {
+    shared.bulbMat.emissiveIntensity = nightFactor > 0.15 ? 2.4 * nightFactor : 0.08;
+  }, [nightFactor, shared.bulbMat]);
+
+  return (
+    <group>
+      {/* Continuous Spline Road Segments */}
+      {built.segEntries.map(({ seg, geo }) => (
+        <BuiltSegmentMeshes
+          key={seg.id}
+          seg={seg}
+          geo={geo}
+          selected={seg.id === selectedSegmentId}
+          overlayMode={overlayMode}
+          congestion={roadCongestion[seg.id] ?? 0}
+          asphaltMap={textures.asphalt}
+        />
+      ))}
+
+      {/* Smooth Circular/Polygonal Junction Hubs */}
+      {built.juncEntries.map(({ id, geo }) => (
+        <group key={id}>
+          <mesh geometry={geo.sidewalkGeo} receiveShadow>
+            <meshStandardMaterial color="#cfd6de" roughness={0.88} />
+          </mesh>
+          <mesh geometry={geo.asphaltGeo} receiveShadow>
+            <meshStandardMaterial
+              color={overlayMode === 'traffic' ? '#22c55e' : '#2d3542'}
+              map={overlayMode === 'traffic' ? undefined : textures.asphalt}
+              roughness={0.88}
+            />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Instanced Streetlights, Median Trees, Bridge Piers & Crosswalks */}
+      <InstancedMatrixMesh matrices={built.allLampPoles} geometry={shared.poleGeo} material={shared.poleMat} castShadow />
+      <InstancedMatrixMesh matrices={built.allLampBulbs} geometry={shared.bulbGeo} material={shared.bulbMat} />
+      <InstancedMatrixMesh matrices={built.allTreeTrunks} geometry={shared.trunkGeo} material={shared.trunkMat} castShadow />
+      <InstancedMatrixMesh matrices={built.allTreeCrowns} geometry={shared.crownGeo} material={shared.crownMat} castShadow />
+      <InstancedMatrixMesh matrices={built.allPiers} geometry={shared.pierGeo} material={shared.pierMat} castShadow receiveShadow />
+      <InstancedMatrixMesh matrices={built.allCrosswalks} geometry={shared.crosswalkGeo} material={shared.crosswalkMat} />
+
+      {/* Signalized Intersection Masts */}
+      {built.allSignals.map((sig, i) => (
+        <group key={i} position={[sig.pos.x, sig.pos.y, sig.pos.z]} rotation={[0, sig.rotY, 0]}>
+          <mesh castShadow position={[0, 0.8, 0]}>
+            <cylinderGeometry args={[0.036, 0.048, 1.6, 6]} />
+            <meshStandardMaterial color="#1e293b" metalness={0.7} roughness={0.35} />
+          </mesh>
+          <mesh castShadow position={[-0.36, 1.52, 0]}>
+            <boxGeometry args={[0.78, 0.06, 0.06]} />
+            <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.38} />
+          </mesh>
+          <mesh position={[-0.58, 1.44, 0.03]}>
+            <boxGeometry args={[0.14, 0.34, 0.1]} />
+            <meshStandardMaterial color="#0f172a" roughness={0.5} />
+          </mesh>
+          <mesh position={[-0.58, 1.52, 0.09]}>
+            <sphereGeometry args={[0.035, 6, 6]} />
+            <meshStandardMaterial color="#ef4444" emissive="#ef4444" emissiveIntensity={1.6} />
+          </mesh>
+          <mesh position={[-0.58, 1.36, 0.09]}>
+            <sphereGeometry args={[0.035, 6, 6]} />
+            <meshStandardMaterial color="#22c55e" emissive="#22c55e" emissiveIntensity={1.2} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+};

@@ -4,8 +4,8 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { WORLD_HALF } from '../data/constants';
-import { CameraPreset, PlacedEntity, ScreenMode, ToolMode } from '../types/game';
-import { gridToWorld } from '../systems/grid';
+import { CameraPreset, ScreenMode, ToolMode } from '../types/game';
+import { PlacedBuilding } from '../types/construction';
 
 interface CameraRigProps {
   screen: ScreenMode;
@@ -13,7 +13,7 @@ interface CameraRigProps {
   cameraPreset: CameraPreset;
   presetTrigger: number;
   resetTrigger: number;
-  selectedEntity: PlacedEntity | null;
+  selectedBuilding: PlacedBuilding | null;
   followPoseRef: React.MutableRefObject<{ pos: THREE.Vector3; dir: THREE.Vector3 } | null>;
 }
 
@@ -26,7 +26,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   cameraPreset,
   presetTrigger,
   resetTrigger,
-  selectedEntity,
+  selectedBuilding,
   followPoseRef,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -56,12 +56,11 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     } else if (cameraPreset === 'street') {
       desiredPosRef.current = new THREE.Vector3(6, 3.8, 12);
       desiredTargetRef.current = new THREE.Vector3(0, 1.5, 0);
-    } else if (cameraPreset === 'focus' && selectedEntity) {
-      const [wx, , wz] = gridToWorld(selectedEntity.gx, selectedEntity.gz);
-      desiredPosRef.current = new THREE.Vector3(wx + 9, 8.5, wz + 11);
-      desiredTargetRef.current = new THREE.Vector3(wx, 1.5, wz);
+    } else if (cameraPreset === 'focus' && selectedBuilding) {
+      desiredPosRef.current = new THREE.Vector3(selectedBuilding.x + 10, selectedBuilding.y + 9.5, selectedBuilding.z + 12);
+      desiredTargetRef.current = new THREE.Vector3(selectedBuilding.x, selectedBuilding.y + 1.5, selectedBuilding.z);
     }
-  }, [cameraPreset, presetTrigger, screen, selectedEntity]);
+  }, [cameraPreset, presetTrigger, screen, selectedBuilding]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

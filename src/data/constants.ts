@@ -36,8 +36,9 @@ export const SECTOR_NAMES = [
 ];
 
 export const SAVE_STORAGE_KEY_V1 = 'metropolis_tycoon_3d_save_v1';
-export const SAVE_STORAGE_KEY_PREFIX = 'metropolis_tycoon_3d_save_v2_slot_';
-export const SAVE_VERSION = 2 as const;
+export const SAVE_STORAGE_KEY_PREFIX_V2 = 'metropolis_tycoon_3d_save_v2_slot_';
+export const SAVE_STORAGE_KEY_PREFIX = 'metropolis_tycoon_3d_save_v3_slot_';
+export const SAVE_VERSION = 3 as const;
 export const NUM_SAVE_SLOTS = 3;
 
 export const DISTRICT_COLORS = [

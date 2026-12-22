@@ -1,8 +1,10 @@
 import { STARTING_BALANCE } from '../data/constants';
 import { getScenarioDefinition } from '../data/scenarios';
 import { DEFAULT_BUDGETS, DEFAULT_SETTINGS, DEFAULT_TAXES, hasSavedGame } from '../storage/saveManager';
-import { calculateCityMetrics } from '../systems/population';
-import { createScenarioStarterCity } from '../systems/simulation';
+import { createEmptyRoadNetwork } from '../construction/roadNetwork';
+import { createFreeformScenarioCity } from '../construction/migration';
+import { buildingsToSyntheticEntities, calculateFreeformCityMetrics } from '../construction/metricsAdapter';
+import { ConstructionToolOptions } from '../types/construction';
 import {
   GameMode,
   GameSettings,
@@ -10,7 +12,7 @@ import {
   MapId,
   NotificationItem,
   SandboxOptions,
-  SaveDataV2,
+  SaveDataV3,
 } from '../types/game';
 
 export const DEFAULT_SANDBOX: SandboxOptions = {
@@ -18,6 +20,16 @@ export const DEFAULT_SANDBOX: SandboxOptions = {
   unlimitedMoney: false,
   unlockAllBuildings: true,
   unlockAllSectors: true,
+};
+
+export const DEFAULT_CONSTRUCTION_OPTIONS: ConstructionToolOptions = {
+  roadDrawMode: 'straight',
+  roadWidthScale: 1.0,
+  roadLaneOverride: null,
+  snapToAngles: true,
+  snapToGrid: false,
+  snapToRoadFrontage: true,
+  showPlots: false,
 };
 
 export function makeNotification(
@@ -73,11 +85,15 @@ export function createInitialGameState(
         : sandboxOptions.startingMoney
       : STARTING_BALANCE;
 
-  const entities = scenario ? createScenarioStarterCity(scenario.id, mapId) : [];
+  const bundle = scenario
+    ? createFreeformScenarioCity(scenario.id, mapId, unlockedSectors)
+    : { roadNetwork: createEmptyRoadNetwork(), buildings: [], plots: [] };
+
   const cityName = config?.cityName?.trim() || (scenario ? scenario.name : 'Harborview');
 
-  const initialMetrics = calculateCityMetrics({
-    entities,
+  const initialMetrics = calculateFreeformCityMetrics({
+    roadNetwork: bundle.roadNetwork,
+    buildings: bundle.buildings,
     districts: [],
     currentPopulation: scenario ? 40 : 0,
     currentStage: startingStage,
@@ -110,8 +126,11 @@ export function createInitialGameState(
     currentStage: startingStage,
     unlockedStages,
     unlockedSectors,
-    entities,
+    entities: buildingsToSyntheticEntities(bundle.buildings),
     zones: {},
+    roadNetwork: bundle.roadNetwork,
+    buildings: bundle.buildings,
+    plots: bundle.plots,
     districts: [],
     activeDistrictId: null,
     loans: [],
@@ -133,13 +152,20 @@ export function createInitialGameState(
         landValue: initialMetrics.avgLandValue,
       },
     ],
-    toolMode: 'build',
+    toolMode: 'road_drag',
     selectedBuildType: 'road_straight',
     selectedZoneType: 'res_low',
     buildRotation: 0,
+    buildingAngle: 0,
     selectedEntityId: null,
+    selectedRoadSegmentId: null,
     hoveredCell: null,
     dragStartCell: null,
+    roadDrawStart: null,
+    roadDrawControl: null,
+    hoveredWorldPoint: null,
+    hoveredPlotId: null,
+    constructionOptions: { ...DEFAULT_CONSTRUCTION_OPTIONS },
     overlayMode: 'none',
     cameraPreset: 'aerial',
     cameraPresetTrigger: 0,
@@ -164,9 +190,15 @@ export function createInitialGameState(
   };
 }
 
-export function hydrateStateFromSave(save: SaveDataV2, slot: number, migrated = false): GameState {
-  const metrics = calculateCityMetrics({
-    entities: save.entities,
+export function hydrateStateFromSave(
+  save: SaveDataV3,
+  slot: number,
+  migrated = false,
+  fromVersion?: number
+): GameState {
+  const metrics = calculateFreeformCityMetrics({
+    roadNetwork: save.roadNetwork,
+    buildings: save.buildings,
     districts: save.districts,
     currentPopulation: save.population,
     currentStage: save.currentStage,
@@ -206,8 +238,11 @@ export function hydrateStateFromSave(save: SaveDataV2, slot: number, migrated = 
     currentStage: save.currentStage,
     unlockedStages: save.unlockedStages,
     unlockedSectors: save.unlockedSectors,
-    entities: save.entities,
-    zones: save.zones,
+    entities: buildingsToSyntheticEntities(save.buildings),
+    zones: {},
+    roadNetwork: save.roadNetwork,
+    buildings: save.buildings,
+    plots: save.plots,
     districts: save.districts,
     loans: save.loans,
     taxes: save.taxes,
@@ -242,7 +277,7 @@ export function hydrateStateFromSave(save: SaveDataV2, slot: number, migrated = 
         'success',
         migrated ? 'Legacy Save Migrated!' : 'City Loaded',
         migrated
-          ? `Migrated ${save.cityName} into the expanded 48×48 world (Day ${save.day}).`
+          ? `Migrated ${save.cityName} (v${fromVersion ?? 2} → v3 freeform roads & individual footprints, Day ${save.day}).`
           : `Welcome back to ${save.cityName} (Day ${save.day}).`
       ),
     ],

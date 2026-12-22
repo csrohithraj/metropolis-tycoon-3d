@@ -20,6 +20,9 @@ import {
 import { useGame } from '../app/GameContext';
 import { BUILDINGS_BY_CATEGORY, BUILDING_CATALOG, CATEGORY_ORDER } from '../data/buildings';
 import { CATEGORY_LABELS, ZONE_COST, ZONE_META } from '../data/constants';
+import { getRoadProfile } from '../data/roadProfiles';
+import { getBuildingFootprint } from '../data/buildingFootprints';
+import { RoadDrawMode } from '../types/construction';
 import { BuildingCategory, BuildingDefinition, ZoneType } from '../types/game';
 
 const CATEGORY_ICONS: Record<BuildingCategory, React.ReactNode> = {
@@ -66,28 +69,138 @@ function quickStat(def: BuildingDefinition): string {
 }
 
 export const BuildPalette: React.FC = () => {
-  const { state, dispatch, selectBuildType, selectZoneType, setToolMode, rotateBuild } = useGame();
+  const {
+    state,
+    dispatch,
+    selectBuildType,
+    selectZoneType,
+    setToolMode,
+    setConstructionOptions,
+    rotateBuild,
+  } = useGame();
   const [activeCategory, setActiveCategory] = useState<BuildingCategory>('roads');
 
   const items = BUILDINGS_BY_CATEGORY[activeCategory];
   const activeBuild = state.selectedBuildType ? BUILDING_CATALOG[state.selectedBuildType] : null;
+  const activeRoadProfile = activeBuild && (activeBuild.isRoad || activeBuild.isRail)
+    ? getRoadProfile(activeBuild.id)
+    : null;
+  const activeFootprint = activeBuild && !(activeBuild.isRoad || activeBuild.isRail)
+    ? getBuildingFootprint(activeBuild.id)
+    : null;
   const unlockAll = state.mode === 'sandbox' && state.sandboxOptions.unlockAllBuildings;
   const unlimited = state.mode === 'sandbox' && state.sandboxOptions.unlimitedMoney;
+  const opts = state.constructionOptions;
+  const deg = Math.round(((state.buildingAngle * 180) / Math.PI + 360) % 360);
+
+  const laneChoices: number[] = [];
+  if (activeRoadProfile) {
+    for (let l = activeRoadProfile.minLanes; l <= activeRoadProfile.maxLanes; l++) {
+      if (l === 1 || l % 2 === 0) laneChoices.push(l);
+    }
+  }
 
   return (
     <div className="build-dock-wrapper">
+      {/* Contextual Stage 1 Road Drawing Controls */}
+      {state.toolMode === 'road_drag' && activeRoadProfile && (
+        <div className="road-options-bar">
+          <div className="road-opt-group">
+            {(['straight', 'curve', 'angle'] as RoadDrawMode[]).map((m) => (
+              <button
+                key={m}
+                className={`road-opt-chip ${opts.roadDrawMode === m ? 'active' : ''}`}
+                onClick={() => setConstructionOptions({ roadDrawMode: m })}
+                title={
+                  m === 'straight'
+                    ? '2-click straight road'
+                    : m === 'curve'
+                      ? '3-click smooth curved Bézier road'
+                      : '2-click 15° angle-snapped road'
+                }
+              >
+                {m === 'straight' ? 'Straight' : m === 'curve' ? 'Curve' : 'Angle 15°'}
+              </button>
+            ))}
+          </div>
+          <div className="road-opt-slider">
+            <span>Width {Math.round(opts.roadWidthScale * 100)}%</span>
+            <input
+              type="range"
+              min={0.75}
+              max={1.5}
+              step={0.05}
+              value={opts.roadWidthScale}
+              onChange={(e) => setConstructionOptions({ roadWidthScale: parseFloat(e.target.value) })}
+            />
+          </div>
+          {laneChoices.length > 1 && (
+            <div className="road-opt-group">
+              <span className="road-opt-label">Lanes:</span>
+              {laneChoices.map((l) => {
+                const current = opts.roadLaneOverride ?? activeRoadProfile.defaultLanes;
+                return (
+                  <button
+                    key={l}
+                    className={`road-opt-chip ${current === l ? 'active' : ''}`}
+                    onClick={() => setConstructionOptions({ roadLaneOverride: l })}
+                  >
+                    {l}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="road-opt-group">
+            <button
+              className={`road-opt-chip ${opts.snapToAngles ? 'active' : ''}`}
+              onClick={() => setConstructionOptions({ snapToAngles: !opts.snapToAngles })}
+            >
+              Snap 15°
+            </button>
+            <button
+              className={`road-opt-chip ${opts.showPlots ? 'active' : ''}`}
+              onClick={() => setConstructionOptions({ showPlots: !opts.showPlots })}
+            >
+              Plots
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Contextual helper pill */}
       {(state.toolMode === 'build' || state.toolMode === 'road_drag') && activeBuild && (
         <div className="context-hint">
           <span className="hint-dot" style={{ background: activeBuild.color }} />
           <strong>{activeBuild.name}</strong>
-          <span className="hint-cost">{unlimited ? 'Free' : `$${activeBuild.cost.toLocaleString()}`}</span>
+          <span className="hint-cost">
+            {unlimited
+              ? 'Free'
+              : activeRoadProfile
+                ? `$${activeRoadProfile.costPerUnit}/u`
+                : `$${activeBuild.cost.toLocaleString()}`}
+          </span>
           <span className="hint-sep">•</span>
           <span>
             {state.toolMode === 'road_drag'
-              ? 'Click & drag to build straight/L-shaped segments (bridges over water!) • Right-drag orbit'
-              : `Click tile to place • R rotate (${state.buildRotation * 90}°) • Right-drag orbit`}
+              ? state.roadDrawStart
+                ? opts.roadDrawMode === 'curve' && !state.roadDrawControl
+                  ? 'Click curve bend point • Right-click / Esc cancel'
+                  : 'Click end point (snaps to cyan nodes & amber junctions!) • Esc cancel'
+                : opts.roadDrawMode === 'curve'
+                  ? 'Click start → bend → end to draw curved road • Right-drag orbit'
+                  : 'Click start → end to draw road (bridges water automatically!) • Right-drag orbit'
+              : `${activeFootprint ? `${activeFootprint.width}×${activeFootprint.depth} • ` : ''}Click to place • R 45° / Q-E 15° (${deg}°) • Auto-face street: ${opts.snapToRoadFrontage ? 'ON' : 'OFF'}`}
           </span>
+          {state.toolMode === 'build' && (
+            <button
+              className={`road-opt-chip mini ${opts.snapToRoadFrontage ? 'active' : ''}`}
+              onClick={() => setConstructionOptions({ snapToRoadFrontage: !opts.snapToRoadFrontage })}
+              title="Automatically face building front door toward nearest street"
+            >
+              Snap Street
+            </button>
+          )}
           <button className="hint-close" onClick={() => setToolMode('select')} title="Cancel (Esc)">
             <X size={13} />
           </button>
@@ -97,9 +210,9 @@ export const BuildPalette: React.FC = () => {
         <div className="context-hint">
           <span className="hint-dot" style={{ background: ZONE_META[state.selectedZoneType].color }} />
           <strong>Zone: {ZONE_META[state.selectedZoneType].label}</strong>
-          <span className="hint-cost">${ZONE_COST[state.selectedZoneType]}/tile</span>
+          <span className="hint-cost">${ZONE_COST[state.selectedZoneType]}/plot</span>
           <span className="hint-sep">•</span>
-          <span>Click &amp; drag rectangle near roads to zone land</span>
+          <span>Click or drag along street-aligned plots to zone • {state.plots.length} plots available</span>
           <button className="hint-close" onClick={() => setToolMode('select')}>
             <X size={13} />
           </button>
@@ -149,12 +262,12 @@ export const BuildPalette: React.FC = () => {
           </button>
           <button
             className="rail-btn"
-            onClick={rotateBuild}
-            disabled={state.toolMode !== 'build' && state.toolMode !== 'road_drag'}
-            title="Rotate (R)"
+            onClick={() => rotateBuild(Math.PI / 4)}
+            disabled={state.toolMode !== 'build'}
+            title="Rotate 45° (R) / 15° (Q, E)"
           >
             <RotateCw size={14} />
-            <span>{state.buildRotation * 90}°</span>
+            <span>{deg}°</span>
           </button>
           <button
             className="rail-btn"

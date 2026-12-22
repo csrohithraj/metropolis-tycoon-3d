@@ -2,97 +2,231 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { useGame } from '../app/GameContext';
-import { createShowcaseCityEntities } from '../systems/simulation';
+import { createFreeformShowcaseCity } from '../construction/migration';
+import { findSnapPoint, validateProposedRoad } from '../construction/roadNetwork';
+import { validateBuildingFootprint } from '../construction/footprintValidation';
+import { Vec2 } from '../types/construction';
 import { computeNightFactor } from './textures';
 import { SkyAndLighting } from './SkyAndLighting';
 import { Terrain } from './Terrain';
 import { CameraRig } from './CameraRig';
-import { GridOverlay } from './GridOverlay';
-import { CityObjects } from './CityObjects';
-import { PlacementPreview } from './PlacementPreview';
+import { FreeformRoads } from './FreeformRoads';
+import { FreeformBuildings } from './FreeformBuildings';
+import { FreeformPlots } from './FreeformPlots';
+import { FreeformPreview } from './FreeformPreview';
+import { FreeformInteraction } from './FreeformInteraction';
 import { TrafficAndCitizens } from './TrafficAndCitizens';
 
 export const CityScene: React.FC = () => {
   const {
     state,
     dispatch,
-    placeAt,
-    placeRoadDrag,
-    paintZoneRect,
-    paintDistrictRect,
-    demolishAt,
+    addFreeformRoad,
+    placeFreeformBuilding,
+    demolishFreeformAt,
+    setPlotZone,
   } = useGame();
   const [contextLost, setContextLost] = useState(false);
   const followPoseRef = useRef<{ pos: THREE.Vector3; dir: THREE.Vector3 } | null>(null);
 
-  const showcaseEntities = useMemo(() => createShowcaseCityEntities(), []);
+  const showcaseCity = useMemo(() => createFreeformShowcaseCity(), []);
   const isMenu = state.screen === 'menu';
-  const activeEntities = isMenu ? showcaseEntities : state.entities;
+  const activeRoadNetwork = isMenu ? showcaseCity.roadNetwork : state.roadNetwork;
+  const activeBuildings = isMenu ? showcaseCity.buildings : state.buildings;
+  const activePlots = isMenu ? [] : state.plots;
   const activeMapId = isMenu ? 'harbor_bay' : state.mapId;
   const activeTime = isMenu ? 17.1 : state.settings.timeOfDay; // Warm cinematic golden hour!
   const activeWeather = isMenu ? 'clear' : state.settings.weather;
   const activeSeason = isMenu ? 'summer' : state.settings.season;
   const nightFactor = computeNightFactor(activeTime);
+  const unlimitedMoney = state.mode === 'sandbox' && state.sandboxOptions.unlimitedMoney;
 
-  const selectedEntity = useMemo(
-    () => state.entities.find((e) => e.id === state.selectedEntityId) ?? null,
-    [state.entities, state.selectedEntityId]
+  const selectedBuilding = useMemo(
+    () => state.buildings.find((b) => b.id === state.selectedEntityId) ?? null,
+    [state.buildings, state.selectedEntityId]
   );
 
-  const handleHoverCell = useCallback(
-    (cell: { gx: number; gz: number } | null) => {
-      dispatch({ type: 'SET_HOVERED_CELL', cell });
+  // Live snap result while in road drawing mode
+  const snapResult = useMemo(() => {
+    if (isMenu || state.toolMode !== 'road_drag' || !state.hoveredWorldPoint) return null;
+    return findSnapPoint(state.hoveredWorldPoint, state.roadNetwork, {
+      startPoint: state.roadDrawStart,
+      snapToAngles: state.constructionOptions.snapToAngles || state.constructionOptions.roadDrawMode === 'angle',
+      snapToGrid: state.constructionOptions.snapToGrid,
+    });
+  }, [
+    isMenu,
+    state.toolMode,
+    state.hoveredWorldPoint,
+    state.roadNetwork,
+    state.roadDrawStart,
+    state.constructionOptions.snapToAngles,
+    state.constructionOptions.roadDrawMode,
+    state.constructionOptions.snapToGrid,
+  ]);
+
+  // Live road validation for preview ribbon color
+  const roadValidation = useMemo(() => {
+    if (
+      isMenu ||
+      state.toolMode !== 'road_drag' ||
+      !state.selectedBuildType ||
+      !state.roadDrawStart ||
+      !state.hoveredWorldPoint
+    ) {
+      return null;
+    }
+    const targetEnd = snapResult ? snapResult.point : state.hoveredWorldPoint;
+    return validateProposedRoad(
+      state.roadDrawStart,
+      targetEnd,
+      state.roadDrawControl,
+      state.selectedBuildType,
+      state.constructionOptions.roadWidthScale,
+      state.constructionOptions.roadLaneOverride,
+      state.roadNetwork,
+      state.mapId,
+      state.unlockedSectors,
+      state.money,
+      unlimitedMoney
+    );
+  }, [
+    isMenu,
+    state.toolMode,
+    state.selectedBuildType,
+    state.roadDrawStart,
+    state.roadDrawControl,
+    state.hoveredWorldPoint,
+    snapResult,
+    state.constructionOptions.roadWidthScale,
+    state.constructionOptions.roadLaneOverride,
+    state.roadNetwork,
+    state.mapId,
+    state.unlockedSectors,
+    state.money,
+    unlimitedMoney,
+  ]);
+
+  // Live building footprint validation & frontage-snapped angle preview
+  const buildingPreview = useMemo(() => {
+    if (isMenu || state.toolMode !== 'build' || !state.selectedBuildType || !state.hoveredWorldPoint) {
+      return { validation: null, angle: state.buildingAngle };
+    }
+    const raw = validateBuildingFootprint(
+      state.selectedBuildType,
+      state.hoveredWorldPoint.x,
+      state.hoveredWorldPoint.z,
+      state.buildingAngle,
+      state.buildings,
+      state.roadNetwork,
+      state.mapId,
+      state.unlockedSectors,
+      state.money,
+      unlimitedMoney
+    );
+    const angle =
+      state.constructionOptions.snapToRoadFrontage && raw.connectedRoadId
+        ? raw.suggestedAngle
+        : state.buildingAngle;
+    const finalVal =
+      angle !== state.buildingAngle
+        ? validateBuildingFootprint(
+            state.selectedBuildType,
+            state.hoveredWorldPoint.x,
+            state.hoveredWorldPoint.z,
+            angle,
+            state.buildings,
+            state.roadNetwork,
+            state.mapId,
+            state.unlockedSectors,
+            state.money,
+            unlimitedMoney
+          )
+        : raw;
+    return { validation: finalVal, angle };
+  }, [
+    isMenu,
+    state.toolMode,
+    state.selectedBuildType,
+    state.hoveredWorldPoint,
+    state.buildingAngle,
+    state.buildings,
+    state.roadNetwork,
+    state.mapId,
+    state.unlockedSectors,
+    state.money,
+    unlimitedMoney,
+    state.constructionOptions.snapToRoadFrontage,
+  ]);
+
+  const handleHoverWorld = useCallback(
+    (point: Vec2 | null) => {
+      dispatch({ type: 'SET_HOVERED_WORLD', point });
     },
     [dispatch]
   );
 
-  const handleCellDown = useCallback(
-    (gx: number, gz: number) => {
-      if (state.screen !== 'playing' || state.pausedMenuOpen) return;
-      dispatch({ type: 'SET_DRAG_START', cell: { gx, gz } });
+  const handleHoverPlot = useCallback(
+    (plotId: string | null) => {
+      dispatch({ type: 'SET_HOVERED_PLOT', plotId });
     },
-    [state.screen, state.pausedMenuOpen, dispatch]
+    [dispatch]
   );
 
-  const handleCellUp = useCallback(
-    (gx: number, gz: number) => {
+  const handleWorldClick = useCallback(
+    (pt: Vec2) => {
       if (state.screen !== 'playing' || state.pausedMenuOpen) return;
-      const start = state.dragStartCell ?? { gx, gz };
+
       if (state.toolMode === 'road_drag') {
-        placeRoadDrag(start, { gx, gz });
-      } else if (state.toolMode === 'zone') {
-        paintZoneRect(start, { gx, gz });
-      } else if (state.toolMode === 'district') {
-        paintDistrictRect(start, { gx, gz });
+        const snapped = findSnapPoint(pt, state.roadNetwork, {
+          startPoint: state.roadDrawStart,
+          snapToAngles: state.constructionOptions.snapToAngles || state.constructionOptions.roadDrawMode === 'angle',
+          snapToGrid: state.constructionOptions.snapToGrid,
+        }).point;
+
+        if (!state.roadDrawStart) {
+          dispatch({ type: 'SET_ROAD_DRAW', start: snapped, control: null });
+          return;
+        }
+        if (state.constructionOptions.roadDrawMode === 'curve' && !state.roadDrawControl) {
+          dispatch({ type: 'SET_ROAD_DRAW', start: state.roadDrawStart, control: snapped });
+          return;
+        }
+        addFreeformRoad(state.roadDrawStart, snapped, state.roadDrawControl);
+        return;
       }
-      dispatch({ type: 'SET_DRAG_START', cell: null });
+
+      if (state.toolMode === 'build') {
+        placeFreeformBuilding(pt);
+        return;
+      }
+
+      if (state.toolMode === 'bulldoze') {
+        demolishFreeformAt(pt);
+      }
     },
     [
       state.screen,
       state.pausedMenuOpen,
-      state.dragStartCell,
       state.toolMode,
-      placeRoadDrag,
-      paintZoneRect,
-      paintDistrictRect,
+      state.roadNetwork,
+      state.roadDrawStart,
+      state.roadDrawControl,
+      state.constructionOptions.snapToAngles,
+      state.constructionOptions.roadDrawMode,
+      state.constructionOptions.snapToGrid,
       dispatch,
+      addFreeformRoad,
+      placeFreeformBuilding,
+      demolishFreeformAt,
     ]
   );
 
-  const handleCellClick = useCallback(
-    (gx: number, gz: number) => {
-      if (state.screen !== 'playing' || state.pausedMenuOpen) return;
-      if (state.toolMode === 'build') {
-        placeAt(gx, gz);
-      } else if (state.toolMode === 'bulldoze') {
-        demolishAt(gx, gz);
-      } else {
-        const hit = state.entities.find((e) => e.gx === gx && e.gz === gz);
-        dispatch({ type: 'SELECT_ENTITY', entityId: hit ? hit.id : null });
-      }
-    },
-    [state.screen, state.pausedMenuOpen, state.toolMode, state.entities, placeAt, demolishAt, dispatch]
-  );
+  const handleRightClickCancel = useCallback(() => {
+    if (state.roadDrawStart || state.roadDrawControl) {
+      dispatch({ type: 'SET_ROAD_DRAW', start: null, control: null });
+    }
+  }, [state.roadDrawStart, state.roadDrawControl, dispatch]);
 
   const handleFollowPose = useCallback((pos: THREE.Vector3, dir: THREE.Vector3) => {
     if (!followPoseRef.current) {
@@ -154,19 +288,39 @@ export const CityScene: React.FC = () => {
       >
         <SkyAndLighting timeOfDay={activeTime} quality={state.settings.quality} weather={activeWeather} />
         <Terrain mapId={activeMapId} timeOfDay={activeTime} season={activeSeason} quality={state.settings.quality} />
-        <CityObjects
-          entities={activeEntities}
-          zones={isMenu ? {} : state.zones}
-          districts={isMenu ? [] : state.districts}
-          mapId={activeMapId}
+
+        {/* Stage 1 Freeform Continuous Spline Roads + Instanced Props */}
+        <FreeformRoads
+          network={activeRoadNetwork}
           nightFactor={nightFactor}
-          selectedEntityId={isMenu ? null : state.selectedEntityId}
+          selectedSegmentId={isMenu ? null : state.selectedRoadSegmentId}
           overlayMode={isMenu ? 'none' : state.overlayMode}
           roadCongestion={isMenu ? {} : state.metrics.traffic.roadCongestion}
         />
+
+        {/* Stage 1 Individual Footprint Buildings w/ Deep Terrain Foundations */}
+        <FreeformBuildings
+          buildings={activeBuildings}
+          nightFactor={nightFactor}
+          selectedBuildingId={isMenu ? null : state.selectedEntityId}
+          overlayMode={isMenu ? 'none' : state.overlayMode}
+        />
+
+        {/* Stage 1 Street-Aligned Urban Plots */}
+        {!isMenu && (
+          <FreeformPlots
+            plots={activePlots}
+            toolMode={state.toolMode}
+            overlayMode={state.overlayMode}
+            hoveredPlotId={state.hoveredPlotId}
+            showPlots={state.constructionOptions.showPlots}
+          />
+        )}
+
+        {/* Spline-Following Vehicles & Citizens */}
         <TrafficAndCitizens
-          entities={activeEntities}
-          mapId={activeMapId}
+          roadNetwork={activeRoadNetwork}
+          buildings={activeBuildings}
           nightFactor={nightFactor}
           weather={activeWeather}
           roadCongestion={isMenu ? {} : state.metrics.traffic.roadCongestion}
@@ -174,41 +328,51 @@ export const CityScene: React.FC = () => {
           followVehicleId={isMenu ? null : state.followVehicleId}
           onFollowPose={handleFollowPose}
         />
-        <GridOverlay
-          visible={!isMenu && state.settings.showGrid}
+
+        {/* Continuous Freeform Pointer Interaction */}
+        <FreeformInteraction
           enabled={!isMenu && !state.pausedMenuOpen}
-          mapId={activeMapId}
+          showGrid={!isMenu && state.settings.showGrid}
           toolMode={state.toolMode}
+          mapId={activeMapId}
           unlockedSectors={state.unlockedSectors}
-          onHoverCell={handleHoverCell}
-          onCellDown={handleCellDown}
-          onCellUp={handleCellUp}
-          onCellClick={handleCellClick}
+          buildings={state.buildings}
+          roadNetwork={state.roadNetwork}
+          plots={state.plots}
+          onHoverWorld={handleHoverWorld}
+          onHoverPlot={handleHoverPlot}
+          onWorldClick={handleWorldClick}
+          onPlotZone={setPlotZone}
+          onSelectBuilding={(id) => dispatch({ type: 'SELECT_ENTITY', entityId: id })}
+          onSelectRoad={(id) => dispatch({ type: 'SELECT_ROAD_SEGMENT', segmentId: id })}
+          onRightClickCancel={handleRightClickCancel}
         />
+
+        {/* Live Road Spline & Building Footprint Ghost Previews */}
         {!isMenu && !state.pausedMenuOpen && (
-          <PlacementPreview
-            hoveredCell={state.hoveredCell}
-            dragStartCell={state.dragStartCell}
+          <FreeformPreview
             toolMode={state.toolMode}
             selectedBuildType={state.selectedBuildType}
-            selectedZoneType={state.selectedZoneType}
-            rotation={state.buildRotation}
-            entities={state.entities}
+            roadDrawStart={state.roadDrawStart}
+            roadDrawControl={state.roadDrawControl}
+            hoveredWorldPoint={state.hoveredWorldPoint}
+            snapResult={snapResult}
+            buildingAngle={buildingPreview.angle}
+            constructionOptions={state.constructionOptions}
+            roadValidation={roadValidation}
+            buildingValidation={buildingPreview.validation}
+            network={state.roadNetwork}
             mapId={activeMapId}
-            money={state.money}
-            unlimitedMoney={state.mode === 'sandbox' && state.sandboxOptions.unlimitedMoney}
-            unlockedStages={state.unlockedStages}
-            unlockAllBuildings={state.mode === 'sandbox' && state.sandboxOptions.unlockAllBuildings}
-            unlockedSectors={state.unlockedSectors}
           />
         )}
+
         <CameraRig
           screen={state.screen}
           toolMode={state.toolMode}
           cameraPreset={state.cameraPreset}
           presetTrigger={state.cameraPresetTrigger}
           resetTrigger={state.cameraResetTrigger}
-          selectedEntity={selectedEntity}
+          selectedBuilding={selectedBuilding}
           followPoseRef={followPoseRef}
         />
       </Canvas>
