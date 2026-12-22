@@ -54,6 +54,7 @@ export function generateUrbanPlots(
     const profile = getRoadProfile(seg.type);
     if (seg.type === 'rail_track' || profile.kind === 'highway' || profile.kind === 'ramp') continue;
     if (seg.isBridge) continue;
+    if (Math.abs(seg.elevationHeight) > 0.05 || Math.abs(seg.elevationStart) > 0.05 || Math.abs(seg.elevationEnd) > 0.05) continue;
     if (profile.isPedestrian && seg.length < 4) continue;
 
     const nodeA = network.nodes[seg.nodeA];

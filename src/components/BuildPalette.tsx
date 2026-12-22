@@ -128,7 +128,8 @@ export const BuildPalette: React.FC = () => {
       state.mapId,
       state.unlockedSectors,
       state.money,
-      unlimited
+      unlimited,
+      opts.roadElevation
     );
   })();
 
@@ -295,6 +296,26 @@ export const BuildPalette: React.FC = () => {
                   </button>
                 );
               })}
+            </div>
+          )}
+          {(activeRoadProfile.supportsElevation || activeRoadProfile.supportsTunnel) && (
+            <div className="road-opt-slider">
+              <span>
+                {opts.roadElevation > 0
+                  ? `Elevated +${opts.roadElevation.toFixed(1)}`
+                  : opts.roadElevation < 0
+                    ? `Tunnel ${opts.roadElevation.toFixed(1)}`
+                    : 'At grade'}
+              </span>
+              <input
+                aria-label="Road elevation"
+                type="range"
+                min={-6}
+                max={6}
+                step={0.5}
+                value={opts.roadElevation}
+                onChange={(e) => setConstructionOptions({ roadElevation: Number(e.target.value) })}
+              />
             </div>
           )}
           <div className="road-opt-group">

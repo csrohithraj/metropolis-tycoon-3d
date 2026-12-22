@@ -15,7 +15,7 @@ import {
   WeatherKind,
   ZoneType,
 } from '../types/game';
-import { PlacedBuilding, RoadNetwork, UrbanPlot } from '../types/construction';
+import { PlacedBuilding, RoadNetwork, RoadSegment, UrbanPlot } from '../types/construction';
 import { worldToGridUnbounded } from '../systems/grid';
 import { calculateCityMetrics } from '../systems/population';
 import { sampleTerrainWorld } from '../systems/terrain';
@@ -48,6 +48,15 @@ export function buildingsToSyntheticEntities(buildings: PlacedBuilding[]): Place
       isBridge: b.isBridge,
     };
   });
+}
+
+function infrastructureUpkeepMultiplier(segment: RoadSegment): number {
+  return Math.max(
+    segment.isBridge ? 1.35 : 1,
+    segment.elevationHeight > 0.05 ? 1.5 : 1,
+    segment.elevationHeight < -0.05 ? 1.65 : 1,
+    Math.abs(segment.elevationStart) > 0.05 || Math.abs(segment.elevationEnd) > 0.05 ? 1.5 : 1
+  );
 }
 
 export interface FreeformMetricsInput {
@@ -138,7 +147,7 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
   for (const seg of segList) {
     const profile = getRoadProfile(seg.type);
     totalLength += seg.length;
-    totalRoadUpkeep += seg.length * profile.upkeepPerUnit * (seg.isBridge ? 1.35 : 1.0);
+    totalRoadUpkeep += seg.length * profile.upkeepPerUnit * infrastructureUpkeepMultiplier(seg);
     roadValue += Math.round(seg.length * profile.costPerUnit);
 
     roadCongestion[seg.id] = 0;
@@ -147,7 +156,7 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
 
   for (const rseg of railList) {
     const profile = getRoadProfile(rseg.type);
-    totalRoadUpkeep += rseg.length * profile.upkeepPerUnit;
+    totalRoadUpkeep += rseg.length * profile.upkeepPerUnit * infrastructureUpkeepMultiplier(rseg);
     roadValue += Math.round(rseg.length * profile.costPerUnit);
   }
 

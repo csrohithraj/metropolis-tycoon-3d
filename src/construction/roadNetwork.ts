@@ -134,6 +134,7 @@ function buildSegmentGeometryData(
   laneOverride: number | null,
   mapId: MapId,
   builtDay: number,
+  elevationHeight = 0,
   id?: string
 ): RoadSegment {
   const dims = computeRoadDimensions(type, widthScale, laneOverride);
@@ -154,7 +155,7 @@ function buildSegmentGeometryData(
     return Math.max(0.03, s.height);
   });
 
-  // Smooth elevation transitions at bridge approaches so ramps look natural
+  // Smooth elevation transitions at bridge approaches so ramps look natural.
   if (isBridge && sampled.samples.length > 2) {
     const smoothed = sampled.samples.map((p) => p.y);
     for (let pass = 0; pass < 3; pass++) {
@@ -165,6 +166,17 @@ function buildSegmentGeometryData(
     for (let i = 0; i < sampled.samples.length; i++) {
       sampled.samples[i].y = smoothed[i];
     }
+  }
+
+  const terrainHeights = sampled.samples.map((point) => sampleTerrainWorld(point.x, point.z, mapId).height);
+  for (let i = 0; i < sampled.samples.length; i++) {
+    const fraction = sampled.length > 0 ? sampled.arcLengths[i] / sampled.length : 0;
+    sampled.samples[i].y += verticalProfileOffset(
+      fraction,
+      nodeA.elevationOffset,
+      nodeB.elevationOffset,
+      elevationHeight
+    );
   }
 
   return {
@@ -184,11 +196,37 @@ function buildSegmentGeometryData(
     tangents: sampled.tangents,
     arcLengths: sampled.arcLengths,
     isBridge,
+    elevationHeight,
+    terrainHeights,
     elevationStart: nodeA.elevationOffset,
     elevationEnd: nodeB.elevationOffset,
     builtDay,
     builtAt: Date.now(),
   };
+}
+
+function verticalProfileOffset(fraction: number, start: number, end: number, center: number): number {
+  const t = Math.max(0, Math.min(1, fraction));
+  return start + (end - start) * t + center * Math.sin(Math.PI * t) ** 2;
+}
+
+function getSnapElevationOffset(snap: SnapResult, network: RoadNetwork): number {
+  if (snap.kind === 'node' && snap.nodeId) {
+    return network.nodes[snap.nodeId]?.elevationOffset ?? 0;
+  }
+  if (snap.kind === 'segment' && snap.segmentId) {
+    const segment = network.segments[snap.segmentId];
+    if (segment) {
+      const t = snap.segmentT ?? 0.5;
+      return verticalProfileOffset(
+        t,
+        segment.elevationStart,
+        segment.elevationEnd,
+        segment.elevationHeight ?? 0
+      );
+    }
+  }
+  return 0;
 }
 
 export function validateProposedRoad(
@@ -202,12 +240,64 @@ export function validateProposedRoad(
   mapId: MapId,
   unlockedSectors: number[],
   money: number,
-  unlimitedMoney: boolean
+  unlimitedMoney: boolean,
+  elevationHeight = 0
 ): RoadValidationResult {
   const profile = getRoadProfile(type);
+  const snapA = findSnapPoint(start, network);
+  const snapB = findSnapPoint(end, network);
+  const startElevation = getSnapElevationOffset(snapA, network);
+  const endElevation = getSnapElevationOffset(snapB, network);
   const sampled = sampleRoadCurve(start, controlPoint, end, (x, z) => getTerrainRoadY(x, z, mapId));
   const length = sampled.length;
-  const cost = unlimitedMoney ? 0 : Math.max(profile.costPerUnit, Math.round(length * profile.costPerUnit));
+  if (!Number.isFinite(elevationHeight) || Math.abs(elevationHeight) > 6) {
+    return {
+      valid: false,
+      reason: 'Road elevation must be between -6 and +6 units',
+      cost: 0,
+      length,
+      maxSlope: 0,
+      isBridge: false,
+      splitSegmentIds: [],
+    };
+  }
+  if (elevationHeight > 0 && !profile.supportsElevation) {
+    return {
+      valid: false,
+      reason: `${profile.name} does not support elevated construction`,
+      cost: 0,
+      length,
+      maxSlope: 0,
+      isBridge: false,
+      splitSegmentIds: [],
+    };
+  }
+  if (elevationHeight < 0 && !profile.supportsTunnel) {
+    return {
+      valid: false,
+      reason: `${profile.name} does not support tunnel construction`,
+      cost: 0,
+      length,
+      maxSlope: 0,
+      isBridge: false,
+      splitSegmentIds: [],
+    };
+  }
+  for (let i = 0; i < sampled.samples.length; i++) {
+    const fraction = sampled.length > 0 ? sampled.arcLengths[i] / sampled.length : 0;
+    sampled.samples[i].y += verticalProfileOffset(fraction, startElevation, endElevation, elevationHeight);
+  }
+  const isBridge = sampled.samples.some((point) => sampleTerrainWorld(point.x, point.z, mapId).isWater);
+  const verticalCostMultiplier =
+    elevationHeight < -0.05 || startElevation < -0.05 || endElevation < -0.05
+      ? 1.65
+      : elevationHeight > 0.05 || startElevation > 0.05 || endElevation > 0.05
+        ? 1.5
+        : 1;
+  const costMultiplier = Math.max(isBridge ? 1.4 : 1, verticalCostMultiplier);
+  const cost = unlimitedMoney
+    ? 0
+    : Math.max(profile.costPerUnit, Math.round(length * profile.costPerUnit * costMultiplier));
 
   if (length < MIN_ROAD_LENGTH) {
     return {
@@ -232,7 +322,6 @@ export function validateProposedRoad(
     };
   }
 
-  let isBridge = false;
   let maxSlope = 0;
   for (let i = 0; i < sampled.samples.length; i++) {
     const p = sampled.samples[i];
@@ -247,9 +336,6 @@ export function validateProposedRoad(
         splitSegmentIds: [],
       };
     }
-    if (sampleTerrainWorld(p.x, p.z, mapId).isWater) {
-      isBridge = true;
-    }
     if (i > 0) {
       const prev = sampled.samples[i - 1];
       const horiz = Math.hypot(p.x - prev.x, p.z - prev.z);
@@ -258,6 +344,18 @@ export function validateProposedRoad(
         if (slope > maxSlope) maxSlope = slope;
       }
     }
+  }
+
+  if (elevationHeight < 0 && isBridge) {
+    return {
+      valid: false,
+      reason: 'Tunnels cannot cross water; build a bridge instead',
+      cost,
+      length,
+      maxSlope,
+      isBridge,
+      splitSegmentIds: [],
+    };
   }
 
   if (maxSlope > MAX_ROAD_SLOPE) {
@@ -273,8 +371,6 @@ export function validateProposedRoad(
   }
 
   // Prevent exact duplicate segment between same two snapped nodes
-  const snapA = findSnapPoint(start, network);
-  const snapB = findSnapPoint(end, network);
   if (profile.highwayRampDirection) {
     const highwaySnap = profile.highwayRampDirection === 'merge' ? snapB : snapA;
     if (!snapTouchesHighway(highwaySnap, network)) {
@@ -337,7 +433,9 @@ export function validateProposedRoad(
   // Soft warning if very steep or forming a bridge
   const dims = computeRoadDimensions(type, widthScale, laneOverride);
   let warning: string | undefined;
-  if (isBridge) warning = `Auto-bridge deck over water (+${dims.totalWidth.toFixed(1)}u wide)`;
+  if (elevationHeight > 0) warning = `Elevated span (+${elevationHeight.toFixed(1)}u clearance)`;
+  else if (elevationHeight < 0) warning = `Road tunnel (${Math.abs(elevationHeight).toFixed(1)}u below terrain)`;
+  else if (isBridge) warning = `Auto-bridge deck over water (+${dims.totalWidth.toFixed(1)}u wide)`;
   else if (maxSlope > 0.36) warning = 'Moderate grade — smooth ramps applied';
 
   const splitSegmentIds: string[] = [];
@@ -397,8 +495,9 @@ function splitSegmentAt(
     id: nextRoadId('nd'),
     x: mid.x,
     z: mid.z,
-    y: getTerrainRoadY(mid.x, mid.z, mapId),
-    elevationOffset: 0,
+    y: getTerrainRoadY(mid.x, mid.z, mapId) +
+      verticalProfileOffset(t, seg.elevationStart, seg.elevationEnd, seg.elevationHeight ?? 0),
+    elevationOffset: verticalProfileOffset(t, seg.elevationStart, seg.elevationEnd, seg.elevationHeight ?? 0),
     segmentIds: [],
     isIntersection: true,
     hasTrafficSignal: false,
@@ -418,7 +517,8 @@ function splitSegmentAt(
     seg.widthScale,
     seg.laneCount,
     mapId,
-    seg.builtDay
+    seg.builtDay,
+    0
   );
   const segRight = buildSegmentGeometryData(
     midNode,
@@ -428,7 +528,8 @@ function splitSegmentAt(
     seg.widthScale,
     seg.laneCount,
     mapId,
-    seg.builtDay
+    seg.builtDay,
+    0
   );
 
   network.segments[segLeft.id] = segLeft;
@@ -453,7 +554,8 @@ export function addRoadSegmentToNetwork(
   widthScale: number,
   laneOverride: number | null,
   mapId: MapId,
-  builtDay: number
+  builtDay: number,
+  elevationHeight = 0
 ): { network: RoadNetwork; addedSegmentId: string | null } {
   const network: RoadNetwork = {
     nodes: Object.fromEntries(Object.entries(source.nodes).map(([k, v]) => [k, { ...v, segmentIds: [...v.segmentIds] }])),
@@ -514,7 +616,8 @@ export function addRoadSegmentToNetwork(
     widthScale,
     laneOverride,
     mapId,
-    builtDay
+    builtDay,
+    elevationHeight
   );
   network.segments[seg.id] = seg;
   nodeA.segmentIds.push(seg.id);
@@ -550,6 +653,7 @@ export function updateRoadSegmentInNetwork(
     patch.laneCount ?? existing.laneCount,
     mapId,
     existing.builtDay,
+    existing.elevationHeight,
     existing.id
   );
   network.segments[segmentId] = updated;
@@ -605,7 +709,7 @@ export function recomputeRoadNetworkGeometry(source: RoadNetwork, mapId: MapId):
   for (const n of Object.values(source.nodes)) {
     nodes[n.id] = {
       ...n,
-      y: getTerrainRoadY(n.x, n.z, mapId),
+      y: getTerrainRoadY(n.x, n.z, mapId) + n.elevationOffset,
       segmentIds: [],
     };
   }
@@ -623,6 +727,7 @@ export function recomputeRoadNetworkGeometry(source: RoadNetwork, mapId: MapId):
       s.laneCount ?? null,
       mapId,
       s.builtDay ?? 1,
+      s.elevationHeight ?? 0,
       s.id
     );
     segments[rebuilt.id] = rebuilt;

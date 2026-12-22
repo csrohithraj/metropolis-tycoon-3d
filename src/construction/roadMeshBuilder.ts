@@ -15,6 +15,7 @@ export interface RoadSegmentGeometries {
   lamps: THREE.Matrix4[];
   medianTrees: THREE.Matrix4[];
   bridgePiers: THREE.Matrix4[];
+  tunnelPortals: THREE.Matrix4[];
   crosswalkMatrices: THREE.Matrix4[];
   stopLineMatrices: THREE.Matrix4[];
   oneWayArrows: THREE.Matrix4[];
@@ -98,15 +99,22 @@ function trimSamples(
   seg: RoadSegment,
   trimStart: number,
   trimEnd: number
-): { pts: Vec3[]; tans: Vec2[]; arcs: number[] } {
+): { pts: Vec3[]; tans: Vec2[]; arcs: number[]; groundHeights: number[] } {
   const total = seg.length;
   if (total <= 0.1 || trimStart + trimEnd >= total * 0.68) {
-    return { pts: seg.samples, tans: seg.tangents, arcs: seg.arcLengths };
+    return {
+      pts: seg.samples,
+      tans: seg.tangents,
+      arcs: seg.arcLengths,
+      groundHeights: seg.terrainHeights.length === seg.samples.length
+        ? seg.terrainHeights
+        : seg.samples.map((point) => point.y),
+    };
   }
   const sMin = trimStart;
   const sMax = total - trimEnd;
 
-  const sampleAtArc = (target: number): { pt: Vec3; tan: Vec2 } => {
+  const sampleAtArc = (target: number): { pt: Vec3; tan: Vec2; groundHeight: number } => {
     let i = 0;
     while (i < seg.arcLengths.length - 2 && seg.arcLengths[i + 1] < target) i++;
     const span = seg.arcLengths[i + 1] - seg.arcLengths[i] || 1;
@@ -115,20 +123,25 @@ function trimSamples(
     const b = seg.samples[i + 1];
     const ta = seg.tangents[i];
     const tb = seg.tangents[i + 1];
+    const groundA = seg.terrainHeights[i] ?? a.y;
+    const groundB = seg.terrainHeights[i + 1] ?? b.y;
     return {
       pt: { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u },
       tan: normalize2({ x: ta.x + (tb.x - ta.x) * u, z: ta.z + (tb.z - ta.z) * u }),
+      groundHeight: groundA + (groundB - groundA) * u,
     };
   };
 
   const pts: Vec3[] = [];
   const tans: Vec2[] = [];
   const arcs: number[] = [];
+  const groundHeights: number[] = [];
 
   const first = sampleAtArc(sMin);
   pts.push(first.pt);
   tans.push(first.tan);
   arcs.push(sMin);
+  groundHeights.push(first.groundHeight);
 
   for (let i = 0; i < seg.samples.length; i++) {
     const a = seg.arcLengths[i];
@@ -136,6 +149,7 @@ function trimSamples(
       pts.push(seg.samples[i]);
       tans.push(seg.tangents[i]);
       arcs.push(a);
+      groundHeights.push(seg.terrainHeights[i] ?? seg.samples[i].y);
     }
   }
 
@@ -143,8 +157,9 @@ function trimSamples(
   pts.push(last.pt);
   tans.push(last.tan);
   arcs.push(sMax);
+  groundHeights.push(last.groundHeight);
 
-  return { pts, tans, arcs };
+  return { pts, tans, arcs, groundHeights };
 }
 
 /**
@@ -161,7 +176,7 @@ export function buildRoadSegmentGeometries(
   const nodeB = network.nodes[seg.nodeB];
   const trimA = nodeA ? getNodeTrimDistance(nodeA, network) : 0;
   const trimB = nodeB ? getNodeTrimDistance(nodeB, network) : 0;
-  const { pts, tans, arcs } = trimSamples(seg, trimA, trimB);
+  const { pts, tans, arcs, groundHeights } = trimSamples(seg, trimA, trimB);
 
   const halfRoad = (seg.carriagewayWidth + seg.medianWidth) * 0.5;
   const halfTotal = seg.totalWidth * 0.5;
@@ -406,6 +421,7 @@ export function buildRoadSegmentGeometries(
   const lamps: THREE.Matrix4[] = [];
   const medianTrees: THREE.Matrix4[] = [];
   const bridgePiers: THREE.Matrix4[] = [];
+  const tunnelPortals: THREE.Matrix4[] = [];
   const crosswalkMatrices: THREE.Matrix4[] = [];
   const stopLineMatrices: THREE.Matrix4[] = [];
   const oneWayArrows: THREE.Matrix4[] = [];
@@ -472,14 +488,50 @@ export function buildRoadSegmentGeometries(
     });
   }
 
-  if (seg.isBridge) {
-    walkAlong(7.0, (pt, tan) => {
-      dummy.position.set(pt.x, pt.y - 1.35, pt.z);
+  if (seg.isBridge || seg.elevationHeight > 0.05 || seg.elevationStart > 0.05 || seg.elevationEnd > 0.05) {
+    walkAlong(7.0, (pt, tan, idx) => {
+      const targetArc = arcs[0] + 3.5 + idx * 7;
+      let groundIndex = 0;
+      while (groundIndex < arcs.length - 2 && arcs[groundIndex + 1] < targetArc) groundIndex++;
+      const span = arcs[groundIndex + 1] - arcs[groundIndex] || 1;
+      const blend = Math.max(0, Math.min(1, (targetArc - arcs[groundIndex]) / span));
+      const groundHeight =
+        groundHeights[groundIndex] + (groundHeights[groundIndex + 1] - groundHeights[groundIndex]) * blend;
+      const pierHeight = pt.y - groundHeight - 0.18;
+      if (pierHeight < 0.7) return;
+      dummy.position.set(pt.x, groundHeight + pierHeight * 0.5, pt.z);
       dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
-      dummy.scale.set(Math.max(0.7, seg.totalWidth * 0.34), 1, 1);
+      dummy.scale.set(Math.max(0.7, seg.totalWidth * 0.22), pierHeight / 2.7, 0.82);
       dummy.updateMatrix();
       bridgePiers.push(dummy.matrix.clone());
     });
+  }
+
+  if (seg.elevationHeight < -0.05 || seg.elevationStart < -0.05 || seg.elevationEnd < -0.05) {
+    const addPortal = (pt: Vec3, tan: Vec2) => {
+      const normal = perpRight(tan);
+      const rotation = Math.atan2(tan.x, tan.z);
+      const baseY = pt.y + yAsph;
+      const pillarHeight = 1.55;
+      for (const side of [-1, 1]) {
+        dummy.position.set(
+          pt.x + normal.x * side * (halfRoad + 0.18),
+          baseY + pillarHeight * 0.5,
+          pt.z + normal.z * side * (halfRoad + 0.18)
+        );
+        dummy.rotation.set(0, rotation, 0);
+        dummy.scale.set(0.24, pillarHeight, 0.32);
+        dummy.updateMatrix();
+        tunnelPortals.push(dummy.matrix.clone());
+      }
+      dummy.position.set(pt.x, baseY + pillarHeight, pt.z);
+      dummy.rotation.set(0, rotation, 0);
+      dummy.scale.set(halfRoad * 2 + 0.6, 0.28, 0.36);
+      dummy.updateMatrix();
+      tunnelPortals.push(dummy.matrix.clone());
+    };
+    addPortal(seg.samples[0], seg.tangents[0]);
+    addPortal(seg.samples[seg.samples.length - 1], seg.tangents[seg.tangents.length - 1]);
   }
 
   // Crosswalks & stop lines right outside intersections
@@ -530,6 +582,7 @@ export function buildRoadSegmentGeometries(
     lamps,
     medianTrees,
     bridgePiers,
+    tunnelPortals,
     crosswalkMatrices,
     stopLineMatrices,
     oneWayArrows,

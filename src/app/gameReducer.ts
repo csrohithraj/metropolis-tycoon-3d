@@ -360,6 +360,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           ),
         };
       }
+      const supportsVerticalConstruction =
+        (def.isRoad || def.isRail) &&
+        Boolean(getRoadProfile(def.id).supportsElevation || getRoadProfile(def.id).supportsTunnel);
       return {
         ...state,
         toolMode: def.isRoad || def.isRail ? 'road_drag' : 'build',
@@ -369,7 +372,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         roadDrawStart: null,
         roadDrawControl: null,
         constructionOptions: def.isRoad || def.isRail
-          ? { ...state.constructionOptions, roadLaneOverride: null }
+          ? {
+              ...state.constructionOptions,
+              roadLaneOverride: null,
+              roadElevation: supportsVerticalConstruction ? state.constructionOptions.roadElevation : 0,
+            }
           : state.constructionOptions,
       };
     }
@@ -450,7 +457,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         state.mapId,
         state.unlockedSectors,
         state.money,
-        isUnlimited(state)
+        isUnlimited(state),
+        opts.roadElevation
       );
 
       if (!validation.valid) {
@@ -474,7 +482,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         opts.roadWidthScale,
         opts.roadLaneOverride,
         state.mapId,
-        state.day
+        state.day,
+        opts.roadElevation
       );
 
       if (!addedSegmentId) {
@@ -493,7 +502,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
       const nextMetrics = recalcFreeform(state, nextNet, nextBuildings, false);
       const nextMoney = state.money - validation.cost;
-      const noteMsg = validation.isBridge
+      const noteMsg = opts.roadElevation < 0
+        ? `Built ${validation.length.toFixed(1)}u tunnel (-$${validation.cost.toLocaleString()}).`
+        : opts.roadElevation > 0
+          ? `Built ${validation.length.toFixed(1)}u elevated road (-$${validation.cost.toLocaleString()}).`
+          : validation.isBridge
         ? `Built ${validation.length.toFixed(1)}u bridge deck (-$${validation.cost.toLocaleString()}).`
         : validation.splitSegmentIds.length > 0
           ? `Connected ${validation.length.toFixed(1)}u ${def.shortName} & formed junction (-$${validation.cost.toLocaleString()}).`
@@ -513,7 +526,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         tutorialStep: state.tutorialStep === 0 ? 1 : state.tutorialStep,
         notifications: pushNotification(
           state,
-          makeNotification('success', validation.isBridge ? 'Bridge Constructed' : 'Road Constructed', noteMsg)
+          makeNotification(
+            'success',
+            opts.roadElevation < 0 ? 'Tunnel Constructed' : opts.roadElevation > 0 ? 'Elevated Road Constructed' : validation.isBridge ? 'Bridge Constructed' : 'Road Constructed',
+            noteMsg
+          )
         ),
       };
     }

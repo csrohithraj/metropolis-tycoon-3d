@@ -99,7 +99,8 @@ export const CityScene: React.FC = () => {
       state.mapId,
       state.unlockedSectors,
       state.money,
-      unlimitedMoney
+      unlimitedMoney,
+      state.constructionOptions.roadElevation
     );
   }, [
     isMenu,
@@ -111,6 +112,7 @@ export const CityScene: React.FC = () => {
     snapResult,
     state.constructionOptions.roadWidthScale,
     state.constructionOptions.roadLaneOverride,
+    state.constructionOptions.roadElevation,
     state.roadNetwork,
     state.mapId,
     state.unlockedSectors,

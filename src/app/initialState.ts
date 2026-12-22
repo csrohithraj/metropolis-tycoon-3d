@@ -29,6 +29,7 @@ export const DEFAULT_CONSTRUCTION_OPTIONS: ConstructionToolOptions = {
   roadDrawMode: 'straight',
   roadWidthScale: 1.0,
   roadLaneOverride: null,
+  roadElevation: 0,
   snapToAngles: true,
   snapToGrid: false,
   snapToRoadFrontage: true,

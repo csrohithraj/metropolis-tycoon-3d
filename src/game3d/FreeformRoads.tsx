@@ -164,6 +164,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
     const allTreeTrunks: THREE.Matrix4[] = [];
     const allTreeCrowns: THREE.Matrix4[] = [];
     const allPiers: THREE.Matrix4[] = [];
+    const allTunnelPortals: THREE.Matrix4[] = [];
     const allCrosswalks: THREE.Matrix4[] = [];
     const allStopLines: THREE.Matrix4[] = [];
     const allOneWayArrows: THREE.Matrix4[] = [];
@@ -187,6 +188,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
         allTreeCrowns.push(new THREE.Matrix4().multiplyMatrices(m, crownOffset));
       }
       allPiers.push(...geo.bridgePiers);
+      allTunnelPortals.push(...geo.tunnelPortals);
       allCrosswalks.push(...geo.crosswalkMatrices);
       allStopLines.push(...geo.stopLineMatrices);
       allOneWayArrows.push(...geo.oneWayArrows);
@@ -208,6 +210,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       allTreeTrunks,
       allTreeCrowns,
       allPiers,
+      allTunnelPortals,
       allCrosswalks,
       allStopLines,
       allOneWayArrows,
@@ -260,6 +263,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
     const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.92 });
     const crownMat = new THREE.MeshStandardMaterial({ color: '#3b7d4c', roughness: 0.88 });
     const pierMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
+    const tunnelPortalMat = new THREE.MeshStandardMaterial({ color: '#8993a1', roughness: 0.82 });
     const whiteMarkMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65 });
     const arrowMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', side: THREE.DoubleSide });
 
@@ -276,6 +280,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       trunkMat,
       crownMat,
       pierMat,
+      tunnelPortalMat,
       whiteMarkMat,
       arrowMat,
     };
@@ -295,6 +300,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       shared.trunkMat.dispose();
       shared.crownMat.dispose();
       shared.pierMat.dispose();
+      shared.tunnelPortalMat.dispose();
       shared.whiteMarkMat.dispose();
       shared.arrowMat.dispose();
     };
@@ -342,6 +348,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       <InstancedMatrixMesh matrices={built.allTreeTrunks} geometry={shared.trunkGeo} material={shared.trunkMat} castShadow />
       <InstancedMatrixMesh matrices={built.allTreeCrowns} geometry={shared.crownGeo} material={shared.crownMat} castShadow />
       <InstancedMatrixMesh matrices={built.allPiers} geometry={shared.pierGeo} material={shared.pierMat} castShadow receiveShadow />
+      <InstancedMatrixMesh matrices={built.allTunnelPortals} geometry={shared.boxGeo} material={shared.tunnelPortalMat} castShadow receiveShadow />
       <InstancedMatrixMesh matrices={built.allCrosswalks} geometry={shared.boxGeo} material={shared.whiteMarkMat} />
       <InstancedMatrixMesh matrices={built.allStopLines} geometry={shared.boxGeo} material={shared.whiteMarkMat} />
       <InstancedMatrixMesh matrices={built.allOneWayArrows} geometry={shared.arrowGeo} material={shared.arrowMat} />

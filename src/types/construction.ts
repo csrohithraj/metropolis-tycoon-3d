@@ -49,7 +49,7 @@ export interface RoadProfile {
   baseSpeed: number;
   asphaltColor: string;
   sidewalkColor: string;
-  // Extension hooks for future stages (bridges, flyovers, tunnels)
+  // Capabilities used by road elevation validation and construction controls.
   supportsElevation?: boolean;
   supportsBridge?: boolean;
   supportsTunnel?: boolean;
@@ -61,7 +61,7 @@ export interface RoadNode {
   x: number;
   z: number;
   y: number;
-  elevationOffset: number; // 0 = ground-hugging; reserved for future flyovers/tunnels
+  elevationOffset: number; // Height offset from the terrain at this junction.
   segmentIds: string[];
   isIntersection: boolean;
   hasTrafficSignal: boolean;
@@ -88,7 +88,9 @@ export interface RoadSegment {
   /** Cumulative arc length at each sample */
   arcLengths: number[];
   isBridge: boolean;
-  elevationStart: number; // reserved for future stages
+  elevationHeight: number; // Positive = elevated span; negative = tunnel depth.
+  terrainHeights: number[]; // Ground samples used to place bridge and viaduct supports.
+  elevationStart: number;
   elevationEnd: number;
   builtDay: number;
   builtAt: number;
@@ -218,6 +220,7 @@ export interface ConstructionToolOptions {
   roadDrawMode: RoadDrawMode;
   roadWidthScale: number; // 0.75 .. 1.5
   roadLaneOverride: number | null; // null = profile default
+  roadElevation: number; // Positive = elevated span; negative = tunnel depth.
   snapToAngles: boolean;
   snapToGrid: boolean;
   snapToRoadFrontage: boolean;
