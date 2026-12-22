@@ -275,6 +275,23 @@ export function validateProposedRoad(
   // Prevent exact duplicate segment between same two snapped nodes
   const snapA = findSnapPoint(start, network);
   const snapB = findSnapPoint(end, network);
+  if (profile.highwayRampDirection) {
+    const highwaySnap = profile.highwayRampDirection === 'merge' ? snapB : snapA;
+    if (!snapTouchesHighway(highwaySnap, network)) {
+      return {
+        valid: false,
+        reason:
+          profile.highwayRampDirection === 'merge'
+            ? 'An on-ramp must end at an existing highway'
+            : 'An off-ramp must start at an existing highway',
+        cost,
+        length,
+        maxSlope,
+        isBridge,
+        splitSegmentIds: [],
+      };
+    }
+  }
   if (snapA.kind === 'node' && snapB.kind === 'node' && snapA.nodeId === snapB.nodeId) {
     return {
       valid: false,
@@ -331,6 +348,17 @@ export function validateProposedRoad(
   }
 
   return { valid: true, warning, cost, length, maxSlope, isBridge, splitSegmentIds };
+}
+
+function snapTouchesHighway(snap: SnapResult, network: RoadNetwork): boolean {
+  if (snap.kind === 'segment' && snap.segmentId) {
+    return network.segments[snap.segmentId]?.type === 'road_highway';
+  }
+  if (snap.kind === 'node' && snap.nodeId) {
+    const node = network.nodes[snap.nodeId];
+    return Boolean(node?.segmentIds.some((id) => network.segments[id]?.type === 'road_highway'));
+  }
+  return false;
 }
 
 function refreshNodeFlags(network: RoadNetwork): void {
@@ -618,7 +646,7 @@ export function findSplineRoadPath(
   network: RoadNetwork,
   startNodeId: string,
   endNodeId: string,
-  maxVisited = 260
+  maxVisited = Number.POSITIVE_INFINITY
 ): SegmentTraversal[] | null {
   if (!network.nodes[startNodeId] || !network.nodes[endNodeId] || startNodeId === endNodeId) {
     return null;
@@ -638,6 +666,7 @@ export function findSplineRoadPath(
       const seg = network.segments[sid];
       if (!seg) continue;
       const profile = getRoadProfile(seg.type);
+      if (seg.type === 'rail_track' || profile.isPedestrian) continue;
       const isForward = seg.nodeA === curId;
       // Respect one-way direction!
       if (profile.isOneWay && !isForward) continue;

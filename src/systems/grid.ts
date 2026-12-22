@@ -18,11 +18,16 @@ export function gridToWorld(gx: number, gz: number): [number, number, number] {
 }
 
 export function worldToGrid(x: number, z: number): { gx: number; gz: number } | null {
-  const gx = Math.floor((x + WORLD_HALF) / TILE_SIZE);
-  const gz = Math.floor((z + WORLD_HALF) / TILE_SIZE);
-  if (gx < 0 || gx >= GRID_SIZE || gz < 0 || gz >= GRID_SIZE) {
+  const cell = worldToGridUnbounded(x, z);
+  if (!isInsideGrid(cell.gx, cell.gz)) {
     return null;
   }
+  return cell;
+}
+
+export function worldToGridUnbounded(x: number, z: number): { gx: number; gz: number } {
+  const gx = Math.floor((x + WORLD_HALF) / TILE_SIZE);
+  const gz = Math.floor((z + WORLD_HALF) / TILE_SIZE);
   return { gx, gz };
 }
 

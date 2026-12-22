@@ -336,12 +336,20 @@ export const BuildPalette: React.FC = () => {
                 : liveRoadHint?.warning
                   ? liveRoadHint.warning
                   : state.roadDrawStart
-                    ? opts.roadDrawMode === 'curve' && !state.roadDrawControl
-                      ? 'Click curve bend point • Right-click / Esc cancel'
-                      : 'Click end point (cyan node / amber T-junction snap) • Esc cancel'
-                    : opts.roadDrawMode === 'curve'
-                      ? 'Click start → bend → end to draw curved road • Right-drag orbit'
-                      : 'Click start → end to draw road (bridges water automatically!) • Right-drag orbit'
+                    ? activeRoadProfile?.highwayRampDirection
+                      ? activeRoadProfile.highwayRampDirection === 'merge'
+                        ? 'One-way merge: finish on an existing highway • Esc cancels'
+                        : 'One-way exit: start on an existing highway • Esc cancels'
+                      : opts.roadDrawMode === 'curve' && !state.roadDrawControl
+                        ? 'Click curve bend point • Right-click / Esc cancel'
+                        : 'Click end point (cyan node / amber T-junction snap) • Esc cancel'
+                    : activeRoadProfile?.highwayRampDirection
+                      ? activeRoadProfile.highwayRampDirection === 'merge'
+                        ? 'Click city-side start → highway end to build a one-way on-ramp'
+                        : 'Click highway start → city-side end to build a one-way off-ramp'
+                      : opts.roadDrawMode === 'curve'
+                        ? 'Click start → bend → end to draw curved road • Right-drag orbit'
+                        : 'Click start → end to draw road (bridges water automatically!) • Right-drag orbit'
               : liveBuildingHint && !liveBuildingHint.valid
                 ? liveBuildingHint.reason
                 : liveBuildingHint?.warning

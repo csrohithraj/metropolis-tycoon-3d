@@ -34,6 +34,8 @@ export type BuildingTypeId =
   | 'road_highway'
   | 'road_pedestrian'
   | 'road_intersection'
+  | 'road_onramp'
+  | 'road_offramp'
   // === RESIDENTIAL (Ploppable & Zoned growth) ===
   | 'house_small'
   | 'suburban_home'
@@ -313,7 +315,7 @@ export interface TrafficMetrics {
   busRoutes: number;
   metroStations: number;
   railStations: number;
-  roadCongestion: Record<string, number>; // "gx,gz" -> 0..1
+  roadCongestion: Record<string, number>; // Road segment ID -> 0..1
 }
 
 export interface PopulationGroups {

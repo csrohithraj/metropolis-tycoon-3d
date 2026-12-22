@@ -1,26 +1,32 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { ThreeEvent } from '@react-three/fiber';
-import { SECTOR_GRID_COUNT, SECTOR_SIZE, TILE_SIZE, WORLD_HALF } from '../data/constants';
-import { MapId, ToolMode } from '../types/game';
+import { SECTOR_GRID_COUNT, TILE_SIZE } from '../data/constants';
+import { District, OverlayMode, ToolMode } from '../types/game';
 import { PlacedBuilding, RoadNetwork, UrbanPlot, Vec2 } from '../types/construction';
 import { pointInsideOBB } from '../construction/geometryMath';
 import { findClosestRoadSegment } from '../construction/roadNetwork';
-import { getSectorIndex } from '../systems/terrain';
+import { cellKey, gridToWorld, parseCellKey, worldToGridUnbounded } from '../systems/grid';
+import { sampleFieldHeight, TerrainField } from '../terrain/heightfield';
 
 interface FreeformInteractionProps {
   enabled: boolean;
   showGrid: boolean;
   worldHalf: number;
   toolMode: ToolMode;
-  mapId: MapId;
+  overlayMode: OverlayMode;
+  terrainField: TerrainField;
+  terrainVersion: number;
   unlockedSectors: number[];
   buildings: PlacedBuilding[];
   roadNetwork: RoadNetwork;
   plots: UrbanPlot[];
+  districts: District[];
+  activeDistrictId: string | null;
   onHoverWorld: (pt: Vec2 | null) => void;
   onHoverPlot: (plotId: string | null) => void;
   onWorldClick: (pt: Vec2) => void;
+  onPaintDistrict: (cellKeys: string[]) => void;
   onTerrainSculptStart?: (pt: Vec2) => void;
   onTerrainSculptMove?: (pt: Vec2) => void;
   onTerrainSculptEnd?: () => void;
@@ -35,13 +41,19 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
   showGrid,
   worldHalf,
   toolMode,
+  overlayMode,
+  terrainField,
+  terrainVersion,
   unlockedSectors,
   buildings,
   roadNetwork,
   plots,
+  districts,
+  activeDistrictId,
   onHoverWorld,
   onHoverPlot,
   onWorldClick,
+  onPaintDistrict,
   onTerrainSculptStart,
   onTerrainSculptMove,
   onTerrainSculptEnd,
@@ -51,28 +63,67 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
   onRightClickCancel,
 }) => {
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const districtStartRef = useRef<{ gx: number; gz: number } | null>(null);
   const paintingZoneRef = useRef(false);
   const sculptingRef = useRef(false);
 
   // Build subtle sector boundary boxes for locked sectors
   const lockedSectors = useMemo(() => {
     const out: Array<{ idx: number; cx: number; cz: number; size: number }> = [];
-    const sectorWorldSize = SECTOR_SIZE * TILE_SIZE;
+    const sectorWorldSize = (worldHalf * 2) / SECTOR_GRID_COUNT;
     for (let sz = 0; sz < SECTOR_GRID_COUNT; sz++) {
       for (let sx = 0; sx < SECTOR_GRID_COUNT; sx++) {
         const idx = sz * SECTOR_GRID_COUNT + sx;
         if (!unlockedSectors.includes(idx)) {
           out.push({
             idx,
-            cx: -WORLD_HALF + (sx + 0.5) * sectorWorldSize,
-            cz: -WORLD_HALF + (sz + 0.5) * sectorWorldSize,
+            cx: -worldHalf + (sx + 0.5) * sectorWorldSize,
+            cz: -worldHalf + (sz + 0.5) * sectorWorldSize,
             size: sectorWorldSize,
           });
         }
       }
     }
     return out;
-  }, [unlockedSectors]);
+  }, [unlockedSectors, worldHalf]);
+
+  const districtMeshes = useMemo(() => {
+    if (toolMode !== 'district' && overlayMode !== 'districts') return [];
+
+    const meshes: Array<{ id: string; color: string; geometry: THREE.BufferGeometry }> = [];
+    for (const district of districts) {
+      if (!district.cells.length) continue;
+
+      const vertices: number[] = [];
+      const indices: number[] = [];
+      for (const cell of district.cells) {
+        const [gx, gz] = parseCellKey(cell);
+        if (!Number.isInteger(gx) || !Number.isInteger(gz)) continue;
+        const [cx, , cz] = gridToWorld(gx, gz);
+        const half = TILE_SIZE * 0.47;
+        const base = vertices.length / 3;
+        for (const [x, z] of [
+          [cx - half, cz - half],
+          [cx + half, cz - half],
+          [cx + half, cz + half],
+          [cx - half, cz + half],
+        ]) {
+          vertices.push(x, sampleFieldHeight(x, z, terrainField) + 0.12, z);
+        }
+        indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+      }
+
+      if (!vertices.length) continue;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      meshes.push({ id: district.id, color: district.color, geometry });
+    }
+    return meshes;
+  }, [districts, overlayMode, terrainField, terrainVersion, toolMode]);
+
+  useEffect(() => () => districtMeshes.forEach(({ geometry }) => geometry.dispose()), [districtMeshes]);
 
   // Helper to locate plot under pointer
   const findPlotAt = (pt: Vec2): UrbanPlot | null => {
@@ -135,6 +186,12 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
       paintingZoneRef.current = true;
       const plot = findPlotAt({ x: e.point.x, z: e.point.z });
       if (plot) onPlotZone(plot.id);
+    } else if (toolMode === 'district') {
+      const limit = worldHalf - 0.5;
+      districtStartRef.current = worldToGridUnbounded(
+        Math.max(-limit, Math.min(limit, e.point.x)),
+        Math.max(-limit, Math.min(limit, e.point.z))
+      );
     }
   };
 
@@ -151,13 +208,35 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
     const down = downPosRef.current;
     downPosRef.current = null;
     if (!down) return;
+
+    const limit = worldHalf - 0.5;
+    const pt: Vec2 = {
+      x: Math.max(-limit, Math.min(limit, e.point.x)),
+      z: Math.max(-limit, Math.min(limit, e.point.z)),
+    };
+
+    if (toolMode === 'district') {
+      const start = districtStartRef.current;
+      districtStartRef.current = null;
+      if (!start || !activeDistrictId) return;
+
+      const end = worldToGridUnbounded(pt.x, pt.z);
+      const minX = Math.min(start.gx, end.gx);
+      const minZ = Math.min(start.gz, end.gz);
+      const maxX = Math.min(Math.max(start.gx, end.gx), minX + 13);
+      const maxZ = Math.min(Math.max(start.gz, end.gz), minZ + 13);
+      const cellKeys: string[] = [];
+      for (let gx = minX; gx <= maxX; gx++) {
+        for (let gz = minZ; gz <= maxZ; gz++) {
+          cellKeys.push(cellKey(gx, gz));
+        }
+      }
+      onPaintDistrict(cellKeys);
+      return;
+    }
+
     // Ignore orbit drags
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7) return;
-
-    const pt: Vec2 = {
-      x: Math.max(-WORLD_HALF + 0.5, Math.min(WORLD_HALF - 0.5, e.point.x)),
-      z: Math.max(-WORLD_HALF + 0.5, Math.min(WORLD_HALF - 0.5, e.point.z)),
-    };
 
     if (toolMode === 'road_drag' || toolMode === 'build') {
       onWorldClick(pt);
@@ -204,8 +283,6 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
     }
   };
 
-  void getSectorIndex;
-
   return (
     <group>
       {/* Subtle Reference Grid (optional toggle via G) */}
@@ -250,6 +327,7 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
         onPointerMove={handlePointerMove}
         onPointerLeave={() => {
           paintingZoneRef.current = false;
+          districtStartRef.current = null;
           if (sculptingRef.current) {
             sculptingRef.current = false;
             onTerrainSculptEnd?.();
@@ -267,6 +345,17 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
         <planeGeometry args={[worldHalf * 2 + 24, worldHalf * 2 + 24]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
+      {districtMeshes.map(({ id, color, geometry }) => (
+        <mesh key={id} geometry={geometry} raycast={() => undefined}>
+          <meshBasicMaterial
+            color={color}
+            transparent
+            opacity={id === activeDistrictId && toolMode === 'district' ? 0.38 : 0.24}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      ))}
     </group>
   );
 };

@@ -51,9 +51,9 @@ export function generateUrbanPlots(
   const half = field ? field.playableHalf : WORLD_HALF;
 
   for (const seg of Object.values(network.segments)) {
-    if (seg.type === 'rail_track' || seg.type === 'road_highway') continue;
-    if (seg.isBridge) continue;
     const profile = getRoadProfile(seg.type);
+    if (seg.type === 'rail_track' || profile.kind === 'highway' || profile.kind === 'ramp') continue;
+    if (seg.isBridge) continue;
     if (profile.isPedestrian && seg.length < 4) continue;
 
     const nodeA = network.nodes[seg.nodeA];

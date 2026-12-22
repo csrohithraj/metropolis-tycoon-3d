@@ -20,6 +20,7 @@ export type RoadCategoryKind =
   | 'avenue'
   | 'boulevard'
   | 'highway'
+  | 'ramp'
   | 'pedestrian';
 
 export interface RoadProfile {
@@ -52,6 +53,7 @@ export interface RoadProfile {
   supportsElevation?: boolean;
   supportsBridge?: boolean;
   supportsTunnel?: boolean;
+  highwayRampDirection?: 'merge' | 'exit';
 }
 
 export interface RoadNode {

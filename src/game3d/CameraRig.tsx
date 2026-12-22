@@ -3,13 +3,13 @@ import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import { WORLD_HALF } from '../data/constants';
 import { CameraPreset, ScreenMode, ToolMode } from '../types/game';
 import { PlacedBuilding } from '../types/construction';
 
 interface CameraRigProps {
   screen: ScreenMode;
   toolMode: ToolMode;
+  worldHalf: number;
   cameraPreset: CameraPreset;
   presetTrigger: number;
   resetTrigger: number;
@@ -23,6 +23,7 @@ const AERIAL_TARGET = new THREE.Vector3(0, 0, 0);
 export const CameraRig: React.FC<CameraRigProps> = ({
   screen,
   toolMode,
+  worldHalf,
   cameraPreset,
   presetTrigger,
   resetTrigger,
@@ -162,7 +163,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       }
     }
 
-    const limit = WORLD_HALF + 16;
+    const limit = worldHalf + 16;
     const cx = THREE.MathUtils.clamp(controls.target.x, -limit, limit);
     const cz = THREE.MathUtils.clamp(controls.target.z, -limit, limit);
     const dx = cx - controls.target.x;

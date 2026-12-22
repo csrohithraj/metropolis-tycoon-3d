@@ -483,7 +483,13 @@ export function buildRoadSegmentGeometries(
   }
 
   // Crosswalks & stop lines right outside intersections
-  if (!profile.isPedestrian && seg.type !== 'rail_track' && pts.length >= 2) {
+  if (
+    !profile.isPedestrian &&
+    profile.kind !== 'highway' &&
+    profile.kind !== 'ramp' &&
+    seg.type !== 'rail_track' &&
+    pts.length >= 2
+  ) {
     const addCrosswalk = (pt: Vec3, tan: Vec2, dirSign: 1 | -1) => {
       const n = perpRight(tan);
       const stripeCount = Math.max(4, Math.floor(halfRoad * 3.8));
