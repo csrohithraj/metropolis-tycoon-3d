@@ -14,8 +14,8 @@ export const TutorialOverlay: React.FC = () => {
       text: 'Drag a road in the Roads tab to start your street grid.',
     },
     {
-      done: Object.keys(state.zones).length >= 2 || state.metrics.housingCapacity > 0,
-      text: 'Paint Residential/Commercial zones or place houses & shops.',
+      done: state.plots.some((p) => p.zone !== 'none') || state.metrics.housingCapacity > 0,
+      text: 'Zone street-aligned plots or place individual houses & shops.',
     },
     {
       done: state.metrics.utilities.powerProduced > 0 && state.metrics.utilities.waterProduced > 0,

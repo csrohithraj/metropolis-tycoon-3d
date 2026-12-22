@@ -74,10 +74,10 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   },
   road_intersection: {
     id: 'road_intersection',
-    name: 'Signalized Junction',
-    shortName: 'Junction',
+    name: 'Signalized Avenue',
+    shortName: 'Signal Ave',
     category: 'roads',
-    description: 'Full 4-way intersection with crosswalks, turning lanes, and traffic signals.',
+    description: 'Four-lane signalized arterial avenue. Junctions auto-form when any roads meet.',
     cost: 420,
     upkeep: 10,
     housing: 0,

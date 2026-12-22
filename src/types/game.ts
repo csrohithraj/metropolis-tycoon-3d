@@ -1,3 +1,18 @@
+import {
+  ConstructionToolOptions,
+  PlacedBuilding,
+  RoadNetwork,
+  UrbanPlot,
+  Vec2,
+} from './construction';
+import {
+  EnvironmentState,
+  SerializableTerrainData,
+  TerrainBrushOptions,
+  TerrainEditOp,
+  WorldGenConfig,
+} from './terrain';
+
 export type BuildingCategory =
   | 'roads'
   | 'zoning'
@@ -88,7 +103,7 @@ export type ZoneType =
 
 export type MapId = 'harbor_bay' | 'twin_rivers' | 'highland_mesa';
 export type GameMode = 'career' | 'sandbox' | 'scenario';
-export type ToolMode = 'select' | 'build' | 'bulldoze' | 'zone' | 'district' | 'road_drag';
+export type ToolMode = 'select' | 'build' | 'bulldoze' | 'zone' | 'district' | 'road_drag' | 'terrain';
 export type QualityLevel = 'low' | 'medium' | 'high' | 'ultra';
 export type ScreenMode = 'menu' | 'playing';
 export type SimulationSpeed = 0 | 1 | 2 | 4;
@@ -438,6 +453,7 @@ export interface GameSettings {
   autoDayNight: boolean;
   timeOfDay: number;
   autoWeather: boolean;
+  autoEvents?: boolean;
   weather: WeatherKind;
   season: SeasonKind;
   showGrid: boolean;
@@ -485,6 +501,17 @@ export interface GameState {
   unlockedSectors: number[]; // indices 0..8 (3x3 expansion grid of 16x16 tiles)
   entities: PlacedEntity[];
   zones: Record<string, ZoneType>; // "gx,gz" -> ZoneType
+  // Stage 1 Freeform Construction State
+  roadNetwork: RoadNetwork;
+  buildings: PlacedBuilding[];
+  plots: UrbanPlot[];
+  // Stage 2 Terrain, Water, Islands & Environment State
+  worldConfig: WorldGenConfig;
+  terrainVersion: number;
+  terrainBrush: TerrainBrushOptions;
+  terrainUndoStack: TerrainEditOp[];
+  terrainRedoStack: TerrainEditOp[];
+  environment: EnvironmentState;
   districts: District[];
   activeDistrictId: string | null;
   loans: Loan[];
@@ -501,9 +528,16 @@ export interface GameState {
   selectedBuildType: BuildingTypeId | null;
   selectedZoneType: ZoneType;
   buildRotation: 0 | 1 | 2 | 3;
+  buildingAngle: number; // Smooth rotation in radians (local +Z faces street)
   selectedEntityId: string | null;
+  selectedRoadSegmentId: string | null;
   hoveredCell: { gx: number; gz: number } | null;
   dragStartCell: { gx: number; gz: number } | null;
+  roadDrawStart: Vec2 | null;
+  roadDrawControl: Vec2 | null;
+  hoveredWorldPoint: Vec2 | null;
+  hoveredPlotId: string | null;
+  constructionOptions: ConstructionToolOptions;
   overlayMode: OverlayMode;
   cameraPreset: CameraPreset;
   cameraPresetTrigger: number;
@@ -593,6 +627,48 @@ export interface SaveDataV2 {
   tutorialStep: number;
   history: CityHistoryPoint[];
   settings: GameSettings;
+}
+
+export interface SaveDataV3 {
+  version: 3;
+  savedAt: number;
+  mode: GameMode;
+  mapId: MapId;
+  scenarioId: string | null;
+  scenarioCompleted: boolean;
+  sandboxOptions: SandboxOptions;
+  cityName: string;
+  day: number;
+  month: number;
+  year: number;
+  money: number;
+  peakMoney: number;
+  totalRevenue: number;
+  totalExpenses: number;
+  population: number;
+  currentStage: number;
+  unlockedStages: number[];
+  unlockedSectors: number[];
+  debtDays: number;
+  roadNetwork: RoadNetwork;
+  buildings: PlacedBuilding[];
+  plots: UrbanPlot[];
+  districts: District[];
+  loans: Loan[];
+  taxes: TaxRates;
+  budgets: ServiceBudgets;
+  unlockedResearch: string[];
+  completedMissions: string[];
+  tutorialDismissed: boolean;
+  tutorialStep: number;
+  history: CityHistoryPoint[];
+  settings: GameSettings;
+}
+
+export interface SaveDataV4 extends Omit<SaveDataV3, 'version'> {
+  version: 4;
+  terrain: SerializableTerrainData;
+  environment: EnvironmentState;
 }
 
 export interface SaveSlotSummary {

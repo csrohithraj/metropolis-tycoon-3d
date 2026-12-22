@@ -1,16 +1,40 @@
 import React, { useState } from 'react';
-import { Compass, Map as MapIcon, Play, Sparkles, Wrench, X } from 'lucide-react';
+import { Compass, Dices, Map as MapIcon, Play, Sparkles, Wrench, X } from 'lucide-react';
 import { useGame } from '../app/GameContext';
-import { MAPS } from '../data/maps';
+import { WORLD_LAYOUT_META } from '../terrain/heightfield';
 import { SCENARIOS } from '../data/scenarios';
 import { GameMode, MapId } from '../types/game';
+import { WorldGenConfig, WorldLayoutType } from '../types/terrain';
+
+const LAYOUT_ORDER: WorldLayoutType[] = [
+  'large_mainland',
+  'coastal_mainland',
+  'island_chain',
+  'central_island',
+  'archipelago',
+];
+
+function layoutToLegacyMapId(layout: WorldLayoutType): MapId {
+  if (layout === 'large_mainland') return 'twin_rivers';
+  if (layout === 'central_island') return 'highland_mesa';
+  return 'harbor_bay';
+}
 
 export const NewGameModal: React.FC = () => {
   const { state, dispatch, startNewGame } = useGame();
   const [mode, setMode] = useState<GameMode>('career');
-  const [mapId, setMapId] = useState<MapId>('harbor_bay');
   const [scenarioId, setScenarioId] = useState<string>(SCENARIOS[0].id);
   const [cityName, setCityName] = useState('Harborview');
+
+  // Stage 2 World Generation Parameters
+  const [layout, setLayout] = useState<WorldLayoutType>('coastal_mainland');
+  const [worldSize, setWorldSize] = useState<96 | 128 | 160>(128);
+  const [seed, setSeed] = useState<number>(1042);
+  const [terrainVariation, setTerrainVariation] = useState<number>(0.9);
+  const [islandCount, setIslandCount] = useState<number>(4);
+  const [waterCoverage, setWaterCoverage] = useState<number>(0.36);
+  const [elevationScale, setElevationScale] = useState<number>(1.0);
+
   const [startingMoney, setStartingMoney] = useState(250000);
   const [unlimitedMoney, setUnlimitedMoney] = useState(false);
   const [unlockAllBuildings, setUnlockAllBuildings] = useState(true);
@@ -18,12 +42,30 @@ export const NewGameModal: React.FC = () => {
 
   if (!state.newGameModalOpen) return null;
 
+  const handleLayoutPick = (next: WorldLayoutType) => {
+    setLayout(next);
+    const meta = WORLD_LAYOUT_META[next];
+    setWaterCoverage(meta.defaultWater);
+    setIslandCount(meta.defaultIslands);
+  };
+
   const handleLaunch = () => {
+    const worldConfig: WorldGenConfig = {
+      layout,
+      worldSize,
+      seed: Number.isFinite(seed) ? Math.floor(seed) : 1042,
+      terrainVariation,
+      islandCount,
+      waterCoverage,
+      elevationScale,
+      legacyMapId: layoutToLegacyMapId(layout),
+    };
     startNewGame({
       mode,
-      mapId,
+      mapId: layoutToLegacyMapId(layout),
       scenarioId: mode === 'scenario' ? scenarioId : null,
       cityName: cityName.trim() || 'New Metropolis',
+      worldConfig,
       sandboxOptions: {
         startingMoney,
         unlimitedMoney,
@@ -34,6 +76,8 @@ export const NewGameModal: React.FC = () => {
     });
   };
 
+  const showIslandsSlider = layout === 'island_chain' || layout === 'archipelago';
+
   return (
     <div
       className="modal-backdrop"
@@ -43,7 +87,7 @@ export const NewGameModal: React.FC = () => {
         <div className="modal-header">
           <div className="modal-title-row">
             <MapIcon size={20} color="#38bdf8" />
-            <h3>Create New City</h3>
+            <h3>Create New World &amp; City</h3>
           </div>
           <button
             className="icon-btn"
@@ -67,7 +111,6 @@ export const NewGameModal: React.FC = () => {
           </button>
         </div>
 
-        {/* City Name */}
         <label className="field-group">
           <span className="field-label">City Name</span>
           <input
@@ -80,7 +123,6 @@ export const NewGameModal: React.FC = () => {
           />
         </label>
 
-        {/* Scenario Mode Cards */}
         {mode === 'scenario' ? (
           <div className="selection-grid">
             {SCENARIOS.map((sc) => (
@@ -108,30 +150,130 @@ export const NewGameModal: React.FC = () => {
           </div>
         ) : (
           <>
-            <div className="field-label">Select Starting Map</div>
+            <div className="field-label">World Layout (Real Playable Terrain &amp; Islands)</div>
             <div className="selection-grid cols-3">
-              {MAPS.map((m) => (
-                <button
-                  key={m.id}
-                  className={`choice-card ${mapId === m.id ? 'selected' : ''}`}
-                  onClick={() => setMapId(m.id)}
-                >
-                  <div className="choice-top">
-                    <span className="map-dot" style={{ background: m.accentColor }} />
-                    <strong>{m.name}</strong>
+              {LAYOUT_ORDER.map((id) => {
+                const m = WORLD_LAYOUT_META[id];
+                return (
+                  <button
+                    key={id}
+                    className={`choice-card ${layout === id ? 'selected' : ''}`}
+                    onClick={() => handleLayoutPick(id)}
+                  >
+                    <div className="choice-top">
+                      <span className="map-dot" style={{ background: m.accent }} />
+                      <strong>{m.name}</strong>
+                    </div>
+                    <p>{m.subtitle}</p>
+                    <div className="choice-meta">
+                      <span>Water: {Math.round(m.defaultWater * 100)}%</span>
+                      <span>{id === 'island_chain' || id === 'archipelago' ? `${m.defaultIslands} Isles` : 'Connected'}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="sandbox-box">
+              <div className="worldgen-row">
+                <div className="field-group">
+                  <span className="field-label">World Size</span>
+                  <div className="segmented-control seg-3">
+                    {([96, 128, 160] as Array<96 | 128 | 160>).map((sz) => (
+                      <button
+                        key={sz}
+                        className={worldSize === sz ? 'active' : ''}
+                        onClick={() => setWorldSize(sz)}
+                      >
+                        {sz}×{sz}
+                      </button>
+                    ))}
                   </div>
-                  <p>{m.subtitle}</p>
-                  <div className="choice-meta">
-                    <span>{m.difficulty}</span>
-                    <span>Water: {m.waterCoverage}</span>
+                </div>
+                <div className="field-group">
+                  <span className="field-label">Deterministic Seed</span>
+                  <div className="seed-input-row">
+                    <input
+                      type="number"
+                      className="text-input"
+                      value={seed}
+                      onChange={(e) => setSeed(Number(e.target.value) || 0)}
+                    />
+                    <button
+                      className="btn btn-glass btn-sm"
+                      onClick={() => setSeed(Math.floor(Math.random() * 99999))}
+                      title="Randomize seed"
+                    >
+                      <Dices size={14} />
+                    </button>
                   </div>
-                </button>
-              ))}
+                </div>
+              </div>
+
+              <div className="worldgen-sliders">
+                <div className="setting-col">
+                  <div className="setting-label-row">
+                    <span>Terrain Variation</span>
+                    <strong>{Math.round(terrainVariation * 100)}%</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.6}
+                    step={0.05}
+                    value={terrainVariation}
+                    onChange={(e) => setTerrainVariation(parseFloat(e.target.value))}
+                  />
+                </div>
+                <div className="setting-col">
+                  <div className="setting-label-row">
+                    <span>Water Coverage</span>
+                    <strong>{Math.round(waterCoverage * 100)}%</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={0.78}
+                    step={0.02}
+                    value={waterCoverage}
+                    onChange={(e) => setWaterCoverage(parseFloat(e.target.value))}
+                  />
+                </div>
+                <div className="setting-col">
+                  <div className="setting-label-row">
+                    <span>Elevation Scale</span>
+                    <strong>{Math.round(elevationScale * 100)}%</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={1.8}
+                    step={0.05}
+                    value={elevationScale}
+                    onChange={(e) => setElevationScale(parseFloat(e.target.value))}
+                  />
+                </div>
+                {showIslandsSlider && (
+                  <div className="setting-col">
+                    <div className="setting-label-row">
+                      <span>Target Island Count</span>
+                      <strong>{islandCount}</strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={layout === 'archipelago' ? 4 : 2}
+                      max={layout === 'archipelago' ? 9 : 6}
+                      step={1}
+                      value={islandCount}
+                      onChange={(e) => setIslandCount(Number(e.target.value))}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </>
         )}
 
-        {/* Sandbox options */}
         {mode === 'sandbox' && (
           <div className="sandbox-box">
             <div className="setting-col">
@@ -167,7 +309,7 @@ export const NewGameModal: React.FC = () => {
                 />
               </label>
               <label className="setting-row">
-                <span>Unlock All 9 Land Sectors</span>
+                <span>Unlock All Sectors</span>
                 <input
                   type="checkbox"
                   checked={unlockAllSectors}
@@ -187,7 +329,7 @@ export const NewGameModal: React.FC = () => {
           </button>
           <button className="btn btn-primary" onClick={handleLaunch}>
             <Play size={16} />
-            Start {mode === 'career' ? 'Career' : mode === 'sandbox' ? 'Sandbox' : 'Scenario'}
+            Generate &amp; Start
           </button>
         </div>
       </div>

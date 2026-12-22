@@ -1,5 +1,4 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
-import { BUILDING_CATALOG } from '../data/buildings';
 import { AUTO_SAVE_INTERVAL_MS, SIMULATION_TICK_MS } from '../data/constants';
 import {
   deleteSavedGame,
@@ -9,7 +8,22 @@ import {
   saveGameToStorage,
 } from '../storage/saveManager';
 import { gameAudio } from '../systems/audio';
-import { canPlaceAt } from '../systems/grid';
+import { ConstructionToolOptions, Vec2 } from '../types/construction';
+import { TerrainBrushOptions, TerrainCellDelta, TerrainEditOp, WorldGenConfig } from '../types/terrain';
+import {
+  TerrainField,
+  createTerrainField,
+  sampleFieldHeight,
+  setActiveTerrainField,
+  setActiveWaterLevel,
+} from '../terrain/heightfield';
+import {
+  applyTerrainBrush,
+  redoTerrainEdit,
+  refreshFieldIslands,
+  syncConstructionToTerrain,
+  undoTerrainEdit,
+} from '../terrain/sculpting';
 import {
   BuildingTypeId,
   GameMode,
@@ -31,11 +45,13 @@ interface NewGameConfig {
   scenarioId?: string | null;
   cityName?: string;
   sandboxOptions?: SandboxOptions;
+  worldConfig?: WorldGenConfig;
   activeSlot?: number;
 }
 
 interface GameContextValue {
   state: GameState;
+  terrainField: TerrainField;
   dispatch: React.Dispatch<GameAction>;
   startNewGame: (config?: NewGameConfig) => void;
   continueGame: (slot?: number) => boolean;
@@ -43,19 +59,30 @@ interface GameContextValue {
   loadGame: (slot?: number) => boolean;
   deleteSlot: (slot: number) => void;
   getSaveSlots: () => SaveSlotSummary[];
-  placeAt: (gx: number, gz: number) => void;
-  placeRoadDrag: (start: { gx: number; gz: number }, end: { gx: number; gz: number }) => void;
-  paintZoneRect: (start: { gx: number; gz: number }, end: { gx: number; gz: number }) => void;
-  paintDistrictRect: (start: { gx: number; gz: number }, end: { gx: number; gz: number }) => void;
-  demolishAt: (gx: number, gz: number) => void;
+  addFreeformRoad: (start: Vec2, end: Vec2, controlPoint: Vec2 | null) => void;
+  updateFreeformRoad: (
+    segmentId: string,
+    patch: { type?: BuildingTypeId; widthScale?: number; laneCount?: number }
+  ) => void;
+  deleteFreeformRoad: (segmentId: string) => void;
+  placeFreeformBuilding: (point: Vec2) => void;
+  demolishFreeformAt: (point: Vec2) => void;
   demolishEntity: (entityId: string) => void;
   upgradeEntity: (entityId: string) => void;
+  setPlotZone: (plotId: string) => void;
+  setConstructionOptions: (patch: Partial<ConstructionToolOptions>) => void;
+  setTerrainBrush: (patch: Partial<TerrainBrushOptions>) => void;
+  terrainSculptStart: (point: Vec2) => void;
+  terrainSculptMove: (point: Vec2) => void;
+  terrainSculptEnd: () => void;
+  undoTerrain: () => void;
+  redoTerrain: () => void;
   selectBuildType: (type: BuildingTypeId | null) => void;
   selectZoneType: (zone: ZoneType) => void;
   setToolMode: (mode: ToolMode) => void;
   setSpeed: (speed: SimulationSpeed) => void;
   updateSettings: (patch: Partial<GameSettings>) => void;
-  rotateBuild: () => void;
+  rotateBuild: (deltaRad?: number) => void;
   resetCamera: () => void;
 }
 
@@ -66,6 +93,16 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const stateRef = useRef(state);
   stateRef.current = state;
   const prevStageRef = useRef(state.currentStage);
+
+  // Live mutable Stage 2 TerrainField (keeps sculpting at 60fps with zero React array cloning!)
+  const terrainFieldRef = useRef<TerrainField | null>(null);
+  if (!terrainFieldRef.current) {
+    terrainFieldRef.current = createTerrainField(state.worldConfig);
+    setActiveTerrainField(terrainFieldRef.current);
+  }
+  const strokeDeltasRef = useRef<Map<number, { prev: number; next: number }> | null>(null);
+  const strokeAnchorYRef = useRef<number | undefined>(undefined);
+  const lastSculptAtRef = useRef(0);
 
   useEffect(() => {
     gameAudio.configure(
@@ -121,7 +158,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (state.screen !== 'playing' || !state.settings.autoSave) return;
     const timer = window.setInterval(() => {
       const cur = stateRef.current;
-      if (cur.screen !== 'playing' || (cur.entities.length === 0 && Object.keys(cur.zones).length === 0)) return;
+      const hasContent =
+        cur.buildings.length > 0 ||
+        Object.keys(cur.roadNetwork.segments).length > 0 ||
+        cur.plots.some((p) => p.zone !== 'none');
+      if (cur.screen !== 'playing' || !hasContent) return;
       const res = saveGameToStorage(cur, cur.activeSlot);
       dispatch({ type: 'SET_SAVE_RESULT', ok: res.ok, savedAt: res.savedAt, silent: true, error: res.error, slot: cur.activeSlot });
     }, AUTO_SAVE_INTERVAL_MS);
@@ -146,8 +187,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const startNewGame = useCallback((config?: NewGameConfig) => {
     gameAudio.playClick();
     gameAudio.startAmbient();
+    const nextState = createInitialGameState({ ...config, screen: 'playing' }, stateRef.current.settings);
+    const freshField = createTerrainField(nextState.worldConfig);
+    terrainFieldRef.current = freshField;
+    setActiveTerrainField(freshField);
+    setActiveWaterLevel(freshField.baseWaterLevel);
     prevStageRef.current = config?.mode === 'sandbox' ? 6 : 1;
-    dispatch({ type: 'START_NEW_GAME', config });
+    dispatch({ type: 'START_NEW_GAME', config: { ...config, worldConfig: nextState.worldConfig } });
   }, []);
 
   const saveGame = useCallback((silent = false, slot?: number) => {
@@ -162,7 +208,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const loadGame = useCallback((slot?: number) => {
-    const { data, corrupted, migrated, slot: loadedSlot } = loadGameFromStorage(slot);
+    const { data, corrupted, migrated, slot: loadedSlot, fromVersion } = loadGameFromStorage(slot);
     if (corrupted) {
       gameAudio.playError();
       dispatch({
@@ -180,8 +226,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     gameAudio.playSave();
     gameAudio.startAmbient();
+    const restoredField = createTerrainField(data.terrain.config, data.terrain.deltas);
+    terrainFieldRef.current = restoredField;
+    setActiveTerrainField(restoredField);
+    setActiveWaterLevel(restoredField.baseWaterLevel + (data.environment?.waterSurgeOffset ?? 0));
     prevStageRef.current = data.currentStage;
-    dispatch({ type: 'LOAD_SAVE', save: data, slot: loadedSlot, migrated });
+    dispatch({ type: 'LOAD_SAVE', save: data, slot: loadedSlot, migrated, fromVersion });
     return true;
   }, []);
 
@@ -194,45 +244,32 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const getSaveSlots = useCallback(() => listSaveSlots(), []);
 
-  const placeAt = useCallback((gx: number, gz: number) => {
-    const cur = stateRef.current;
-    if (!cur.selectedBuildType) return;
-    const def = BUILDING_CATALOG[cur.selectedBuildType];
-    const check = canPlaceAt(
-      gx,
-      gz,
-      cur.entities,
-      cur.mapId,
-      cur.unlockedSectors,
-      Boolean(def.isBridgeCapable),
-      Boolean(def.isRoad),
-      def.id
-    );
-    const unlocked = (cur.mode === 'sandbox' && cur.sandboxOptions.unlockAllBuildings) || cur.unlockedStages.includes(def.unlockStage);
-    const affordable = (cur.mode === 'sandbox' && cur.sandboxOptions.unlimitedMoney) || cur.money >= def.cost;
-    if (!check.valid || !unlocked || !affordable) gameAudio.playError();
-    else gameAudio.playPlace(Boolean(def.isRoad || def.isRail));
-    dispatch({ type: 'PLACE_ENTITY', gx, gz });
-  }, []);
-
-  const placeRoadDrag = useCallback((start: { gx: number; gz: number }, end: { gx: number; gz: number }) => {
+  const addFreeformRoad = useCallback((start: Vec2, end: Vec2, controlPoint: Vec2 | null) => {
     gameAudio.playPlace(true);
-    dispatch({ type: 'PLACE_ROAD_DRAG', start, end });
+    dispatch({ type: 'ADD_FREEFORM_ROAD', start, end, controlPoint });
   }, []);
 
-  const paintZoneRect = useCallback((start: { gx: number; gz: number }, end: { gx: number; gz: number }) => {
-    gameAudio.playZone();
-    dispatch({ type: 'PAINT_ZONE_RECT', start, end });
-  }, []);
+  const updateFreeformRoad = useCallback(
+    (segmentId: string, patch: { type?: BuildingTypeId; widthScale?: number; laneCount?: number }) => {
+      gameAudio.playClick();
+      dispatch({ type: 'UPDATE_FREEFORM_ROAD', segmentId, patch });
+    },
+    []
+  );
 
-  const paintDistrictRect = useCallback((start: { gx: number; gz: number }, end: { gx: number; gz: number }) => {
-    gameAudio.playZone();
-    dispatch({ type: 'PAINT_DISTRICT_RECT', start, end });
-  }, []);
-
-  const demolishAt = useCallback((gx: number, gz: number) => {
+  const deleteFreeformRoad = useCallback((segmentId: string) => {
     gameAudio.playDemolish();
-    dispatch({ type: 'DEMOLISH_AT', gx, gz });
+    dispatch({ type: 'DELETE_FREEFORM_ROAD', segmentId });
+  }, []);
+
+  const placeFreeformBuilding = useCallback((point: Vec2) => {
+    gameAudio.playPlace(false);
+    dispatch({ type: 'PLACE_FREEFORM_BUILDING', point });
+  }, []);
+
+  const demolishFreeformAt = useCallback((point: Vec2) => {
+    gameAudio.playDemolish();
+    dispatch({ type: 'DEMOLISH_FREEFORM_AT', point });
   }, []);
 
   const demolishEntity = useCallback((entityId: string) => {
@@ -243,6 +280,92 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const upgradeEntity = useCallback((entityId: string) => {
     gameAudio.playUpgrade();
     dispatch({ type: 'UPGRADE_ENTITY', entityId });
+  }, []);
+
+  const setPlotZone = useCallback((plotId: string) => {
+    gameAudio.playZone();
+    dispatch({ type: 'SET_PLOT_ZONE', plotId });
+  }, []);
+
+  const setConstructionOptions = useCallback((patch: Partial<ConstructionToolOptions>) => {
+    gameAudio.playClick();
+    dispatch({ type: 'SET_CONSTRUCTION_OPTIONS', patch });
+  }, []);
+
+  const setTerrainBrush = useCallback((patch: Partial<TerrainBrushOptions>) => {
+    dispatch({ type: 'SET_TERRAIN_BRUSH', patch });
+  }, []);
+
+  const applyStrokeAt = useCallback((point: Vec2) => {
+    const field = terrainFieldRef.current;
+    if (!field || !strokeDeltasRef.current) return;
+    const op = applyTerrainBrush(field, point.x, point.z, stateRef.current.terrainBrush, strokeAnchorYRef.current);
+    if (!op) return;
+    for (const d of op.deltas) {
+      const existing = strokeDeltasRef.current.get(d.idx);
+      if (existing) {
+        existing.next = d.next;
+      } else {
+        strokeDeltasRef.current.set(d.idx, { prev: d.prev, next: d.next });
+      }
+    }
+    dispatch({ type: 'BUMP_TERRAIN_VERSION' });
+  }, []);
+
+  const terrainSculptStart = useCallback((point: Vec2) => {
+    const field = terrainFieldRef.current;
+    if (!field) return;
+    strokeDeltasRef.current = new Map();
+    strokeAnchorYRef.current = sampleFieldHeight(point.x, point.z, field);
+    lastSculptAtRef.current = performance.now();
+    applyStrokeAt(point);
+  }, [applyStrokeAt]);
+
+  const terrainSculptMove = useCallback((point: Vec2) => {
+    const now = performance.now();
+    if (now - lastSculptAtRef.current < 28) return; // Smooth ~35Hz brush updates
+    lastSculptAtRef.current = now;
+    applyStrokeAt(point);
+  }, [applyStrokeAt]);
+
+  const terrainSculptEnd = useCallback(() => {
+    const field = terrainFieldRef.current;
+    const map = strokeDeltasRef.current;
+    strokeDeltasRef.current = null;
+    strokeAnchorYRef.current = undefined;
+    if (!field || !map || map.size === 0) return;
+
+    const deltas: TerrainCellDelta[] = [];
+    for (const [idx, v] of map.entries()) {
+      deltas.push({ idx, prev: v.prev, next: v.next });
+    }
+    const op: TerrainEditOp = { mode: stateRef.current.terrainBrush.mode, deltas };
+    refreshFieldIslands(field);
+    const cur = stateRef.current;
+    const synced = syncConstructionToTerrain(field, cur.roadNetwork, cur.buildings, cur.plots, cur.mapId, cur.unlockedSectors);
+    dispatch({ type: 'BUMP_TERRAIN_VERSION', op, synced });
+  }, []);
+
+  const undoTerrain = useCallback(() => {
+    const field = terrainFieldRef.current;
+    const cur = stateRef.current;
+    if (!field || cur.terrainUndoStack.length === 0) return;
+    const op = cur.terrainUndoStack[cur.terrainUndoStack.length - 1];
+    undoTerrainEdit(field, op);
+    const synced = syncConstructionToTerrain(field, cur.roadNetwork, cur.buildings, cur.plots, cur.mapId, cur.unlockedSectors);
+    gameAudio.playClick();
+    dispatch({ type: 'TERRAIN_UNDO_RECORDED', op, synced });
+  }, []);
+
+  const redoTerrain = useCallback(() => {
+    const field = terrainFieldRef.current;
+    const cur = stateRef.current;
+    if (!field || cur.terrainRedoStack.length === 0) return;
+    const op = cur.terrainRedoStack[cur.terrainRedoStack.length - 1];
+    redoTerrainEdit(field, op);
+    const synced = syncConstructionToTerrain(field, cur.roadNetwork, cur.buildings, cur.plots, cur.mapId, cur.unlockedSectors);
+    gameAudio.playClick();
+    dispatch({ type: 'TERRAIN_REDO_RECORDED', op, synced });
   }, []);
 
   const selectBuildType = useCallback((type: BuildingTypeId | null) => {
@@ -269,9 +392,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     dispatch({ type: 'UPDATE_SETTINGS', patch });
   }, []);
 
-  const rotateBuild = useCallback(() => {
+  const rotateBuild = useCallback((deltaRad?: number) => {
     gameAudio.playClick();
-    dispatch({ type: 'ROTATE_BUILD' });
+    dispatch({ type: 'ROTATE_BUILD', deltaRad });
   }, []);
 
   const resetCamera = useCallback(() => {
@@ -293,15 +416,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         else if (cur.helpOpen) dispatch({ type: 'TOGGLE_HELP', open: false });
         else if (cur.creditsOpen) dispatch({ type: 'TOGGLE_CREDITS', open: false });
         else if (cur.managementOpen) dispatch({ type: 'TOGGLE_MANAGEMENT', open: false });
+        else if (cur.roadDrawStart) dispatch({ type: 'SET_ROAD_DRAW', start: null, control: null });
         else if (cur.toolMode !== 'select') dispatch({ type: 'SET_TOOL_MODE', mode: 'select' });
-        else if (cur.selectedEntityId) dispatch({ type: 'SELECT_ENTITY', entityId: null });
-        else dispatch({ type: 'TOGGLE_PAUSE_MENU' });
+        else if (cur.selectedEntityId || cur.selectedRoadSegmentId) {
+          dispatch({ type: 'SELECT_ENTITY', entityId: null });
+        } else dispatch({ type: 'TOGGLE_PAUSE_MENU' });
         return;
       }
       const k = e.key.toLowerCase();
-      if (k === 'r' && (cur.toolMode === 'build' || cur.toolMode === 'road_drag')) {
+      if (k === 'r' && cur.toolMode === 'build') {
         e.preventDefault();
-        rotateBuild();
+        rotateBuild(Math.PI / 4);
+      } else if (k === 'q' && cur.toolMode === 'build') {
+        e.preventDefault();
+        rotateBuild(-Math.PI / 12);
+      } else if (k === 'e' && cur.toolMode === 'build') {
+        e.preventDefault();
+        rotateBuild(Math.PI / 12);
       } else if (k === 'b') setToolMode('bulldoze');
       else if (k === 'v') setToolMode('select');
       else if (k === 'g') updateSettings({ showGrid: !cur.settings.showGrid });
@@ -314,17 +445,28 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       else if ((e.ctrlKey || e.metaKey) && k === 's') {
         e.preventDefault();
         saveGame(false);
+      } else if ((e.ctrlKey || e.metaKey) && k === 'z') {
+        if (cur.terrainUndoStack.length > 0) {
+          e.preventDefault();
+          undoTerrain();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && k === 'y') {
+        if (cur.terrainRedoStack.length > 0) {
+          e.preventDefault();
+          redoTerrain();
+        }
       } else if (k === 'c') resetCamera();
       else if (k === 'm') dispatch({ type: 'TOGGLE_MANAGEMENT' });
       else if (k === 't') dispatch({ type: 'SET_OVERLAY', overlay: cur.overlayMode === 'traffic' ? 'none' : 'traffic' });
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [resetCamera, rotateBuild, saveGame, setSpeed, setToolMode, updateSettings]);
+  }, [resetCamera, rotateBuild, saveGame, setSpeed, setToolMode, undoTerrain, redoTerrain, updateSettings]);
 
   const value = useMemo<GameContextValue>(
     () => ({
       state,
+      terrainField: terrainFieldRef.current!,
       dispatch,
       startNewGame,
       continueGame,
@@ -332,13 +474,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadGame,
       deleteSlot,
       getSaveSlots,
-      placeAt,
-      placeRoadDrag,
-      paintZoneRect,
-      paintDistrictRect,
-      demolishAt,
+      addFreeformRoad,
+      updateFreeformRoad,
+      deleteFreeformRoad,
+      placeFreeformBuilding,
+      demolishFreeformAt,
       demolishEntity,
       upgradeEntity,
+      setPlotZone,
+      setConstructionOptions,
+      setTerrainBrush,
+      terrainSculptStart,
+      terrainSculptMove,
+      terrainSculptEnd,
+      undoTerrain,
+      redoTerrain,
       selectBuildType,
       selectZoneType,
       setToolMode,
@@ -355,13 +505,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadGame,
       deleteSlot,
       getSaveSlots,
-      placeAt,
-      placeRoadDrag,
-      paintZoneRect,
-      paintDistrictRect,
-      demolishAt,
+      addFreeformRoad,
+      updateFreeformRoad,
+      deleteFreeformRoad,
+      placeFreeformBuilding,
+      demolishFreeformAt,
       demolishEntity,
       upgradeEntity,
+      setPlotZone,
+      setConstructionOptions,
+      setTerrainBrush,
+      terrainSculptStart,
+      terrainSculptMove,
+      terrainSculptEnd,
+      undoTerrain,
+      redoTerrain,
       selectBuildType,
       selectZoneType,
       setToolMode,

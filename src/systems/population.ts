@@ -94,6 +94,8 @@ export interface MetricsInputs {
   weather: WeatherKind;
   unlockedResearch: string[];
   advancePopulation?: boolean;
+  /** Optional freeform road-access override keyed by entity.id */
+  roadConnectedById?: Record<string, boolean>;
 }
 
 export function calculateCityMetrics(input: MetricsInputs): CityMetrics {
@@ -109,6 +111,7 @@ export function calculateCityMetrics(input: MetricsInputs): CityMetrics {
     weather,
     unlockedResearch,
     advancePopulation = false,
+    roadConnectedById,
   } = input;
 
   const entityMap = buildEntityMap(entities);
@@ -168,7 +171,10 @@ export function calculateCityMetrics(input: MetricsInputs): CityMetrics {
 
     if (def.requiresRoad) {
       roadRequiredCount += 1;
-      if (hasAdjacentRoad(entity.gx, entity.gz, entityMap)) {
+      const connected = roadConnectedById
+        ? Boolean(roadConnectedById[entity.id])
+        : hasAdjacentRoad(entity.gx, entity.gz, entityMap);
+      if (connected) {
         roadConnectedCount += 1;
       }
     }
@@ -388,6 +394,7 @@ export function calculateCityMetrics(input: MetricsInputs): CityMetrics {
     utilities,
     unlockedResearch,
     stage: currentStage,
+    roadConnectedById,
   });
 
   const children = Math.round(population * 0.17);

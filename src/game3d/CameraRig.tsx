@@ -4,8 +4,8 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { WORLD_HALF } from '../data/constants';
-import { CameraPreset, PlacedEntity, ScreenMode, ToolMode } from '../types/game';
-import { gridToWorld } from '../systems/grid';
+import { CameraPreset, ScreenMode, ToolMode } from '../types/game';
+import { PlacedBuilding } from '../types/construction';
 
 interface CameraRigProps {
   screen: ScreenMode;
@@ -13,11 +13,11 @@ interface CameraRigProps {
   cameraPreset: CameraPreset;
   presetTrigger: number;
   resetTrigger: number;
-  selectedEntity: PlacedEntity | null;
+  selectedBuilding: PlacedBuilding | null;
   followPoseRef: React.MutableRefObject<{ pos: THREE.Vector3; dir: THREE.Vector3 } | null>;
 }
 
-const AERIAL_POS = new THREE.Vector3(28, 30, 34);
+const AERIAL_POS = new THREE.Vector3(38, 36, 46);
 const AERIAL_TARGET = new THREE.Vector3(0, 0, 0);
 
 export const CameraRig: React.FC<CameraRigProps> = ({
@@ -26,7 +26,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   cameraPreset,
   presetTrigger,
   resetTrigger,
-  selectedEntity,
+  selectedBuilding,
   followPoseRef,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -48,7 +48,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   useEffect(() => {
     if (presetTrigger === 0 || screen !== 'playing') return;
     if (cameraPreset === 'aerial') {
-      desiredPosRef.current = new THREE.Vector3(28, 34, 38);
+      desiredPosRef.current = new THREE.Vector3(38, 36, 46);
       desiredTargetRef.current = new THREE.Vector3(0, 0, 0);
     } else if (cameraPreset === 'district') {
       desiredPosRef.current = new THREE.Vector3(14, 15, 18);
@@ -56,12 +56,11 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     } else if (cameraPreset === 'street') {
       desiredPosRef.current = new THREE.Vector3(6, 3.8, 12);
       desiredTargetRef.current = new THREE.Vector3(0, 1.5, 0);
-    } else if (cameraPreset === 'focus' && selectedEntity) {
-      const [wx, , wz] = gridToWorld(selectedEntity.gx, selectedEntity.gz);
-      desiredPosRef.current = new THREE.Vector3(wx + 9, 8.5, wz + 11);
-      desiredTargetRef.current = new THREE.Vector3(wx, 1.5, wz);
+    } else if (cameraPreset === 'focus' && selectedBuilding) {
+      desiredPosRef.current = new THREE.Vector3(selectedBuilding.x + 10, selectedBuilding.y + 9.5, selectedBuilding.z + 12);
+      desiredTargetRef.current = new THREE.Vector3(selectedBuilding.x, selectedBuilding.y + 1.5, selectedBuilding.z);
     }
-  }, [cameraPreset, presetTrigger, screen, selectedEntity]);
+  }, [cameraPreset, presetTrigger, screen, selectedBuilding]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -92,12 +91,12 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     const controls = controlsRef.current;
     if (!controls) return;
 
-    // Cinematic Menu Orbit over showcase metropolis
+    // Cinematic Menu Orbit pulled back nicely so the entire curved metropolis sits right of menu card
     if (screen === 'menu') {
-      const t = clock.elapsedTime * 0.13;
-      const r = 34;
-      camera.position.set(Math.cos(t) * r, 19 + Math.sin(t * 0.65) * 3.5, Math.sin(t) * r);
-      controls.target.set(0, 2.2, 0);
+      const t = clock.elapsedTime * 0.11;
+      const r = 48;
+      camera.position.set(Math.cos(t) * r + 4, 24 + Math.sin(t * 0.6) * 3.0, Math.sin(t) * r + 4);
+      controls.target.set(-5, 3.0, -2);
       controls.update();
       return;
     }
@@ -199,7 +198,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       enableDamping
       dampingFactor={0.08}
       minDistance={6}
-      maxDistance={105}
+      maxDistance={155}
       minPolarAngle={0.22}
       maxPolarAngle={Math.PI / 2 - 0.1}
       screenSpacePanning={false}

@@ -1077,40 +1077,54 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
     case 'stadium':
       return (
         <group>
-          <mesh receiveShadow position={[0, 0.04, 0]}>
-            <boxGeometry args={[1.98, 0.08, 1.98]} />
-            <meshStandardMaterial color="#64748b" />
+          <mesh receiveShadow position={[0, 0.03, 0]}>
+            <boxGeometry args={[1.98, 0.06, 1.98]} />
+            <meshStandardMaterial color="#94a3b8" roughness={0.85} />
           </mesh>
-          {/* Bowl outer shell */}
-          <mesh castShadow receiveShadow position={[0, 0.72, 0]}>
-            <cylinderGeometry args={[0.96, 0.82, 1.32, 18]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.5} />
+          {/* Tiered architectural bowl shell */}
+          <mesh castShadow receiveShadow position={[0, 0.42, 0]}>
+            <cylinderGeometry args={[0.92, 0.84, 0.72, 24]} />
+            <meshStandardMaterial color="#e2e8f0" roughness={0.55} />
           </mesh>
-          {/* Green turf pitch inside */}
-          <mesh position={[0, 1.25, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <circleGeometry args={[0.7, 18]} />
-            <meshStandardMaterial color="#16a34a" roughness={0.9} />
+          {/* Upper canopy fascia ring */}
+          <mesh castShadow position={[0, 0.82, 0]}>
+            <cylinderGeometry args={[0.97, 0.92, 0.16, 24]} />
+            <meshStandardMaterial color="#334155" roughness={0.42} metalness={0.35} />
           </mesh>
-          {/* Colored rim collar */}
-          <mesh position={[0, 1.38, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.9, 0.09, 8, 22]} />
-            <meshStandardMaterial color="#ec4899" emissive="#ec4899" emissiveIntensity={0.25 + glow * 1.4} />
+          {/* Dark recessed seating ring */}
+          <mesh position={[0, 0.905, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.66, 0.91, 24]} />
+            <meshStandardMaterial color="#475569" roughness={0.85} />
           </mesh>
-          {/* 4 floodlight towers */}
+          {/* Turf pitch with crisp white center markings */}
+          <mesh position={[0, 0.895, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.67, 24]} />
+            <meshStandardMaterial color="#2f7d45" roughness={0.92} />
+          </mesh>
+          <mesh position={[0, 0.91, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.14, 0.16, 20]} />
+            <meshBasicMaterial color="#f1f5f9" />
+          </mesh>
+          {/* Subtle architectural accent rim */}
+          <mesh position={[0, 0.91, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.93, 0.032, 8, 28]} />
+            <meshStandardMaterial color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={0.18 + glow * 1.1} />
+          </mesh>
+          {/* 4 slender floodlight masts */}
           {[
             [-0.78, -0.78],
             [0.78, -0.78],
             [-0.78, 0.78],
             [0.78, 0.78],
           ].map(([fx, fz], i) => (
-            <group key={i} position={[fx, 0.1, fz]}>
-              <mesh position={[0, 1.15, 0]}>
-                <cylinderGeometry args={[0.03, 0.045, 2.3, 6]} />
-                <meshStandardMaterial color="#475569" />
+            <group key={i} position={[fx, 0.08, fz]}>
+              <mesh position={[0, 0.86, 0]}>
+                <cylinderGeometry args={[0.025, 0.038, 1.72, 6]} />
+                <meshStandardMaterial color="#475569" metalness={0.5} />
               </mesh>
-              <mesh position={[0, 2.32, 0]}>
-                <boxGeometry args={[0.24, 0.12, 0.16]} />
-                <meshStandardMaterial color="#ffffff" emissive="#fef9c3" emissiveIntensity={0.4 + glow * 2.6} />
+              <mesh position={[0, 1.74, 0]}>
+                <boxGeometry args={[0.2, 0.09, 0.12]} />
+                <meshStandardMaterial color="#f8fafc" emissive="#fef9c3" emissiveIntensity={0.28 + glow * 2.4} />
               </mesh>
             </group>
           ))}

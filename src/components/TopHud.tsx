@@ -96,10 +96,10 @@ export const TopHud: React.FC = () => {
 
   const hapClass = metrics.happiness >= 72 ? 'good' : metrics.happiness >= 48 ? 'warn' : 'bad';
 
-  const demandBar = (label: string, val: number, color: string) => {
+  const demandBar = (label: string, val: number, color: string, reason: string) => {
     const pct = Math.max(8, Math.min(100, Math.round((val + 80) / 1.8)));
     return (
-      <div className="demand-col" title={`${label} Demand: ${val}`}>
+      <div className="demand-col" title={`${label} Demand: ${val > 0 ? '+' : ''}${val} — ${reason}`}>
         <div className="demand-track">
           <div className="demand-fill" style={{ height: `${pct}%`, background: color }} />
         </div>
@@ -155,11 +155,11 @@ export const TopHud: React.FC = () => {
         </div>
 
         {/* RCI / Office Demand mini meter */}
-        <div className="demand-bars" title="Zone Demand (R / C / I / O)">
-          {demandBar('R', metrics.demand.residential, '#4ade80')}
-          {demandBar('C', metrics.demand.commercial, '#38bdf8')}
-          {demandBar('I', metrics.demand.industrial, '#fb923c')}
-          {demandBar('O', metrics.demand.office, '#818cf8')}
+        <div className="demand-bars" title="Zone Demand (R / C / I / O) — hover each bar for reason">
+          {demandBar('R', metrics.demand.residential, '#4ade80', metrics.demand.reasons.residential)}
+          {demandBar('C', metrics.demand.commercial, '#38bdf8', metrics.demand.reasons.commercial)}
+          {demandBar('I', metrics.demand.industrial, '#fb923c', metrics.demand.reasons.industrial)}
+          {demandBar('O', metrics.demand.office, '#818cf8', metrics.demand.reasons.office)}
         </div>
 
         {/* Utility warning icons */}
@@ -202,12 +202,20 @@ export const TopHud: React.FC = () => {
 
       {/* Right: Date/Weather, Speed, Overlays, Camera, Dashboard, Utilities */}
       <div className="hud-right-group">
-        <div className="hud-clock" title={`${cal.label} (${cal.season}) • Weather: ${state.settings.weather}`}>
+        <div
+          className="hud-clock"
+          title={`${cal.label} (${cal.season}) • ${state.environment.temperatureC}°C • Wind ${state.environment.windSpeed.toFixed(1)}× • Event: ${state.environment.eventLabel}${state.environment.waterSurgeOffset !== 0 ? ` • Tide ${state.environment.waterSurgeOffset >= 0 ? '+' : ''}${state.environment.waterSurgeOffset.toFixed(2)}m` : ''}`}
+        >
           <Calendar size={13} />
           <span>{cal.label}</span>
           <span className="clock-sep">|</span>
           {weatherIcon}
           <span>{formatClock(state.settings.timeOfDay)}</span>
+          <span className="clock-sep">|</span>
+          <span>{Math.round(state.environment.temperatureC)}°C</span>
+          {state.environment.activeEvent !== 'none' && (
+            <span className="env-event-pill">{state.environment.eventLabel}</span>
+          )}
         </div>
 
         <div className="speed-controls" role="group" aria-label="Simulation speed">

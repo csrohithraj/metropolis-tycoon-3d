@@ -31,9 +31,9 @@ export const MainMenu: React.FC = () => {
         </h1>
 
         <p className="menu-subtitle">
-          Shape a living coastal metropolis across a 48×48 sculpted world — build multi-lane roads,
-          paint dynamic zones, manage real traffic &amp; utilities, govern districts, and guide your
-          city from settlement to megalopolis.
+          Shape a living coastal metropolis across an open 96×96 world — draw freeform straight &amp;
+          curved roads, place individual building footprints, zone street-aligned plots, manage
+          real traffic &amp; utilities, and grow from settlement to megalopolis.
         </p>
 
         <div className="menu-buttons">
