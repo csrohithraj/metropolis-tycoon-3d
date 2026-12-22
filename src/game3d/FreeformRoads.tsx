@@ -17,6 +17,7 @@ interface FreeformRoadsProps {
   selectedSegmentId: string | null;
   overlayMode: OverlayMode;
   roadCongestion: Record<string, number>;
+  wetness?: number;
 }
 
 function getTrafficOverlayColor(congestion: number, fallback: string): string {
@@ -33,7 +34,8 @@ const BuiltSegmentMeshes: React.FC<{
   overlayMode: OverlayMode;
   congestion: number;
   asphaltMap: THREE.CanvasTexture;
-}> = React.memo(({ seg, geo, selected, overlayMode, congestion, asphaltMap }) => {
+  wetness: number;
+}> = React.memo(({ seg, geo, selected, overlayMode, congestion, asphaltMap, wetness }) => {
   const profile = getRoadProfile(seg.type);
   const isRail = seg.type === 'rail_track';
   const baseAsphalt = selected
@@ -41,16 +43,18 @@ const BuiltSegmentMeshes: React.FC<{
     : overlayMode === 'traffic' && !isRail
       ? getTrafficOverlayColor(congestion, '#22c55e')
       : profile.asphaltColor;
+  const asphaltRough = isRail ? 0.92 : profile.isPedestrian ? Math.max(0.45, 0.86 - wetness * 0.35) : Math.max(0.24, 0.88 - wetness * 0.62);
+  const asphaltMetal = isRail ? 0.18 : 0.04 + wetness * 0.22;
 
   return (
     <group>
-      {/* Continuous Asphalt / Promenade / Rail Bed Ribbon */}
+      {/* Continuous Asphalt / Promenade / Rail Bed Ribbon (darkens & shines when wet!) */}
       <mesh geometry={geo.asphaltGeo} receiveShadow>
         <meshStandardMaterial
           color={baseAsphalt}
           map={overlayMode === 'traffic' || selected || profile.isPedestrian ? undefined : asphaltMap}
-          roughness={isRail ? 0.92 : profile.isPedestrian ? 0.86 : 0.88}
-          metalness={isRail ? 0.18 : 0.04}
+          roughness={asphaltRough}
+          metalness={asphaltMetal}
           emissive={selected ? '#0ea5e9' : '#000000'}
           emissiveIntensity={selected ? 0.35 : 0}
         />
@@ -147,6 +151,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
   selectedSegmentId,
   overlayMode,
   roadCongestion,
+  wetness = 0,
 }) => {
   const textures = useMemo(() => getSharedTextures(), []);
 
@@ -311,6 +316,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
           overlayMode={overlayMode}
           congestion={roadCongestion[seg.id] ?? 0}
           asphaltMap={textures.asphalt}
+          wetness={wetness}
         />
       ))}
 

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { Stars } from '@react-three/drei';
 import { QualityLevel, WeatherKind } from '../types/game';
+import { EnvironmentState } from '../types/terrain';
 import { getWeatherModifiers } from '../systems/weather';
 import { computeNightFactor } from './textures';
 
@@ -10,6 +11,7 @@ interface SkyAndLightingProps {
   timeOfDay: number;
   quality: QualityLevel;
   weather: WeatherKind;
+  environment?: EnvironmentState;
 }
 
 const DAY_SKY = new THREE.Color('#6db8f2');
@@ -29,14 +31,20 @@ const MOON_LIGHT = new THREE.Color('#9ec0fa');
 
 const RAIN_COUNT = 900;
 
-export const SkyAndLighting: React.FC<SkyAndLightingProps> = ({ timeOfDay, quality, weather }) => {
+export const SkyAndLighting: React.FC<SkyAndLightingProps> = ({ timeOfDay, quality, weather, environment }) => {
   const cloudsRef = useRef<THREE.Group>(null);
   const rainRef = useRef<THREE.InstancedMesh>(null);
+  const snowRef = useRef<THREE.InstancedMesh>(null);
   const flashLightRef = useRef<THREE.DirectionalLight>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
 
   const nightFactor = computeNightFactor(timeOfDay);
   const weatherMods = getWeatherModifiers(weather);
+  const windSpeed = environment?.windSpeed ?? 1.0;
+  const windAngle = environment?.windAngleRad ?? 0.45;
+  const rainStrength = environment ? environment.rainIntensity : weatherMods.rainIntensity;
+  const snowStrength = environment?.snowIntensity ?? 0;
+  const isHeavyStorm = weather === 'storm' || environment?.activeEvent === 'heavy_storm' || environment?.activeEvent === 'storm_surge';
 
   const cloudData = useMemo(
     () =>
@@ -124,19 +132,25 @@ export const SkyAndLighting: React.FC<SkyAndLightingProps> = ({ timeOfDay, quali
 
   useFrame(({ clock }, delta) => {
     if (cloudsRef.current) {
-      cloudsRef.current.rotation.y += delta * (weather === 'storm' ? 0.022 : 0.007);
+      cloudsRef.current.rotation.y += delta * (0.006 * windSpeed + (isHeavyStorm ? 0.015 : 0));
     }
 
-    // Animate rain instanced particles
-    if (rainRef.current && weatherMods.rainIntensity > 0) {
-      const count = Math.floor(RAIN_COUNT * weatherMods.rainIntensity * (quality === 'low' ? 0.35 : 1));
+    // Wind-driven rain streaks
+    if (rainRef.current && rainStrength > 0.05) {
+      const count = Math.floor(RAIN_COUNT * rainStrength * (quality === 'low' ? 0.35 : 1));
+      const tiltX = Math.cos(windAngle) * 0.14 * windSpeed;
+      const tiltZ = Math.sin(windAngle) * 0.14 * windSpeed;
       for (let i = 0; i < count; i++) {
         const s = rainSeeds[i];
-        s.y -= delta * s.speed;
-        if (s.y < -1) s.y = 36;
+        s.y -= delta * s.speed * (0.85 + windSpeed * 0.25);
+        s.x += delta * Math.cos(windAngle) * 4.5 * windSpeed;
+        if (s.y < -1) {
+          s.y = 38;
+          s.x = ((Math.sin(i * 12.9898 + clock.elapsedTime) * 43758.5) % 1) * 120;
+        }
         dummy.position.set(s.x, s.y, s.z);
-        dummy.rotation.set(0, 0, weather === 'storm' ? 0.18 : 0.05);
-        dummy.scale.set(1, weather === 'storm' ? 1.5 : 1.0, 1);
+        dummy.rotation.set(tiltZ, 0, tiltX);
+        dummy.scale.set(1, isHeavyStorm ? 1.5 : 1.0, 1);
         dummy.updateMatrix();
         rainRef.current.setMatrixAt(i, dummy.matrix);
       }
@@ -144,9 +158,27 @@ export const SkyAndLighting: React.FC<SkyAndLightingProps> = ({ timeOfDay, quali
       rainRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    // Occasional lightning flash during storms
+    // Gentle wind-drifting snow flakes when cold & precipitating
+    if (snowRef.current && snowStrength > 0.05) {
+      const count = Math.floor(RAIN_COUNT * 0.7 * snowStrength * (quality === 'low' ? 0.35 : 1));
+      for (let i = 0; i < count; i++) {
+        const s = rainSeeds[i];
+        s.y -= delta * (4.2 + (i % 5) * 0.65);
+        s.x += delta * (Math.cos(windAngle) * 2.2 * windSpeed + Math.sin(clock.elapsedTime + i) * 0.8);
+        if (s.y < -1) s.y = 36;
+        dummy.position.set(s.x, s.y, s.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1.4, 1.4, 1.4);
+        dummy.updateMatrix();
+        snowRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      snowRef.current.count = count;
+      snowRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // Lightning flash during thunderstorms / storm surges
     if (flashLightRef.current) {
-      if (weather === 'storm') {
+      if (isHeavyStorm) {
         const wave = Math.sin(clock.elapsedTime * 1.9) * Math.sin(clock.elapsedTime * 5.7);
         flashLightRef.current.intensity = wave > 0.94 ? 3.2 : 0;
       } else {
@@ -263,11 +295,19 @@ export const SkyAndLighting: React.FC<SkyAndLightingProps> = ({ timeOfDay, quali
         ))}
       </group>
 
-      {/* Instanced rain streaks */}
-      {weatherMods.rainIntensity > 0 && (
+      {/* Instanced wind-angled rain streaks */}
+      {rainStrength > 0.05 && (
         <instancedMesh ref={rainRef} args={[undefined, undefined, RAIN_COUNT]}>
           <boxGeometry args={[0.045, 1.35, 0.045]} />
           <meshBasicMaterial color="#cbd5e1" transparent opacity={0.48} />
+        </instancedMesh>
+      )}
+
+      {/* Instanced snow flakes when freezing */}
+      {snowStrength > 0.05 && (
+        <instancedMesh ref={snowRef} args={[undefined, undefined, RAIN_COUNT]}>
+          <octahedronGeometry args={[0.14, 0]} />
+          <meshBasicMaterial color="#f8fafc" transparent opacity={0.82} />
         </instancedMesh>
       )}
     </>

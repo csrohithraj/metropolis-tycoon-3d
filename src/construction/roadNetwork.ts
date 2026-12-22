@@ -10,6 +10,7 @@ import {
   Vec2,
 } from '../types/construction';
 import { getSectorIndex, sampleTerrainWorld, WATER_LEVEL } from '../systems/terrain';
+import { getActiveTerrainField, getActiveWaterLevel } from '../terrain/heightfield';
 import {
   closestPointOnPolyline,
   dist2,
@@ -35,14 +36,18 @@ export function createEmptyRoadNetwork(): RoadNetwork {
 
 export function getTerrainRoadY(x: number, z: number, mapId: MapId): number {
   const s = sampleTerrainWorld(x, z, mapId);
-  if (s.isWater) return WATER_LEVEL + 0.44;
+  const wl = getActiveWaterLevel();
+  if (s.isWater) return wl + 0.44;
   return Math.max(0.03, s.height);
 }
 
 export function isPointInUnlockedSector(x: number, z: number, unlockedSectors: number[]): boolean {
-  if (Math.abs(x) > WORLD_HALF || Math.abs(z) > WORLD_HALF) return false;
-  const gx = Math.max(0, Math.min(47, Math.floor((x + WORLD_HALF) / 2)));
-  const gz = Math.max(0, Math.min(47, Math.floor((z + WORLD_HALF) / 2)));
+  const field = getActiveTerrainField();
+  const half = field ? field.playableHalf : WORLD_HALF;
+  if (Math.abs(x) > half || Math.abs(z) > half) return false;
+  // Map any world size (96/128/160) uniformly onto the 3x3 expansion sector grid
+  const gx = Math.max(0, Math.min(47, Math.floor(((x + half) / (half * 2)) * 48)));
+  const gz = Math.max(0, Math.min(47, Math.floor(((z + half) / (half * 2)) * 48)));
   return unlockedSectors.includes(getSectorIndex(gx, gz));
 }
 
@@ -135,15 +140,16 @@ function buildSegmentGeometryData(
   const p0 = { x: nodeA.x, z: nodeA.z };
   const p2 = { x: nodeB.x, z: nodeB.z };
 
-  // Detect water crossings for smooth bridge decks
+  // Detect water crossings for smooth bridge decks against active water level
+  const wl = getActiveWaterLevel();
   const sampledRaw = sampleRoadCurve(p0, controlPoint, p2, (x, z) => sampleTerrainWorld(x, z, mapId).height);
-  const waterHits = sampledRaw.samples.filter((pt) => pt.y < WATER_LEVEL).length;
+  const waterHits = sampledRaw.samples.filter((pt) => pt.y < wl).length;
   const isBridge = waterHits > 0;
 
   const sampled = sampleRoadCurve(p0, controlPoint, p2, (x, z) => {
     const s = sampleTerrainWorld(x, z, mapId);
-    if (isBridge && s.height < WATER_LEVEL + 0.44) {
-      return WATER_LEVEL + 0.44;
+    if (isBridge && s.height < wl + 0.44) {
+      return wl + 0.44;
     }
     return Math.max(0.03, s.height);
   });
@@ -318,6 +324,7 @@ export function validateProposedRoad(
   else if (maxSlope > 0.36) warning = 'Moderate grade — smooth ramps applied';
 
   const splitSegmentIds: string[] = [];
+  void WATER_LEVEL;
   if (snapA.kind === 'segment' && snapA.segmentId) splitSegmentIds.push(snapA.segmentId);
   if (snapB.kind === 'segment' && snapB.segmentId && snapB.segmentId !== snapA.segmentId) {
     splitSegmentIds.push(snapB.segmentId);

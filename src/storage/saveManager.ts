@@ -5,6 +5,7 @@ import {
   NUM_SAVE_SLOTS,
   SAVE_STORAGE_KEY_PREFIX,
   SAVE_STORAGE_KEY_PREFIX_V2,
+  SAVE_STORAGE_KEY_PREFIX_V3,
   SAVE_STORAGE_KEY_V1,
   SAVE_VERSION,
 } from '../data/constants';
@@ -20,6 +21,7 @@ import {
   SaveDataV1,
   SaveDataV2,
   SaveDataV3,
+  SaveDataV4,
   SaveSlotSummary,
   ServiceBudgets,
   TaxRates,
@@ -28,6 +30,12 @@ import {
 import { PlacedBuilding, RoadNetwork, RoadNode, RoadSegment, UrbanPlot } from '../types/construction';
 import { migrateLegacyEntitiesToFreeform } from '../construction/migration';
 import { createEmptyRoadNetwork, recomputeRoadNetworkGeometry } from '../construction/roadNetwork';
+import {
+  extractSparseTerrainDeltas,
+  getActiveTerrainField,
+  mapIdToDefaultConfig,
+} from '../terrain/heightfield';
+import { createInitialEnvironmentState } from '../terrain/environmentSim';
 
 export const DEFAULT_SETTINGS: GameSettings = {
   soundEnabled: true,
@@ -63,8 +71,12 @@ function safeSlot(slot: number): number {
   return Math.max(0, Math.min(NUM_SAVE_SLOTS - 1, Math.floor(slot)));
 }
 
-function slotKeyV3(slot: number): string {
+function slotKeyV4(slot: number): string {
   return `${SAVE_STORAGE_KEY_PREFIX}${safeSlot(slot)}`;
+}
+
+function slotKeyV3(slot: number): string {
+  return `${SAVE_STORAGE_KEY_PREFIX_V3}${safeSlot(slot)}`;
 }
 
 function slotKeyV2(slot: number): string {
@@ -99,6 +111,7 @@ function sanitizeSettings(raw: unknown): GameSettings {
         ? ((s.timeOfDay % 24) + 24) % 24
         : DEFAULT_SETTINGS.timeOfDay,
     autoWeather: typeof s.autoWeather === 'boolean' ? s.autoWeather : DEFAULT_SETTINGS.autoWeather,
+    autoEvents: typeof s.autoEvents === 'boolean' ? s.autoEvents : true,
     weather,
     season,
     showGrid: typeof s.showGrid === 'boolean' ? s.showGrid : DEFAULT_SETTINGS.showGrid,
@@ -273,6 +286,20 @@ function compactRoadNetworkForSave(network: RoadNetwork): RoadNetwork {
   return { nodes: network.nodes, segments };
 }
 
+function migrateV3ToV4(v3: SaveDataV3): SaveDataV4 {
+  const cfg = mapIdToDefaultConfig(v3.mapId);
+  return {
+    ...v3,
+    version: SAVE_VERSION,
+    terrain: {
+      config: cfg,
+      baseWaterLevel: -0.35,
+      deltas: [],
+    },
+    environment: createInitialEnvironmentState(),
+  };
+}
+
 function migrateV2ToV3(v2: SaveDataV2): SaveDataV3 {
   const mapId: MapId =
     v2.mapId === 'twin_rivers' || v2.mapId === 'highland_mesa' ? v2.mapId : 'harbor_bay';
@@ -283,7 +310,7 @@ function migrateV2ToV3(v2: SaveDataV2): SaveDataV3 {
   const bundle = migrateLegacyEntitiesToFreeform(entities, zones, mapId, sectors);
 
   return {
-    version: SAVE_VERSION,
+    version: 3,
     savedAt: v2.savedAt || Date.now(),
     mode: v2.mode === 'sandbox' || v2.mode === 'scenario' ? v2.mode : 'career',
     mapId,
@@ -377,10 +404,31 @@ export function listSaveSlots(): SaveSlotSummary[] {
   const summaries: SaveSlotSummary[] = [];
   for (let i = 0; i < NUM_SAVE_SLOTS; i++) {
     try {
+      const rawV4 = window.localStorage.getItem(slotKeyV4(i));
+      if (rawV4) {
+        const p = JSON.parse(rawV4) as Partial<SaveDataV4>;
+        if (p && p.version === SAVE_VERSION) {
+          summaries.push({
+            slot: i,
+            exists: true,
+            cityName: p.cityName || 'New Harbor',
+            day: p.day,
+            population: p.population,
+            money: p.money,
+            stage: p.currentStage,
+            mode: p.mode || 'career',
+            mapId: p.mapId || 'harbor_bay',
+            savedAt: p.savedAt,
+            version: 4,
+          });
+          continue;
+        }
+      }
+
       const rawV3 = window.localStorage.getItem(slotKeyV3(i));
       if (rawV3) {
         const p = JSON.parse(rawV3) as Partial<SaveDataV3>;
-        if (p && p.version === SAVE_VERSION) {
+        if (p && p.version === 3) {
           summaries.push({
             slot: i,
             exists: true,
@@ -467,7 +515,9 @@ export function saveGameToStorage(
 ): { ok: boolean; savedAt: number; error?: string } {
   try {
     const savedAt = Date.now();
-    const payload: SaveDataV3 = {
+    const field = getActiveTerrainField();
+    const deltas = field ? extractSparseTerrainDeltas(field) : [];
+    const payload: SaveDataV4 = {
       version: SAVE_VERSION,
       savedAt,
       mode: state.mode,
@@ -491,6 +541,12 @@ export function saveGameToStorage(
       roadNetwork: compactRoadNetworkForSave(state.roadNetwork),
       buildings: state.buildings,
       plots: state.plots,
+      terrain: {
+        config: state.worldConfig,
+        baseWaterLevel: field?.baseWaterLevel ?? -0.35,
+        deltas,
+      },
+      environment: state.environment,
       districts: state.districts,
       loans: state.loans,
       taxes: state.taxes,
@@ -502,7 +558,7 @@ export function saveGameToStorage(
       history: state.history,
       settings: state.settings,
     };
-    window.localStorage.setItem(slotKeyV3(slot), JSON.stringify(payload));
+    window.localStorage.setItem(slotKeyV4(slot), JSON.stringify(payload));
     return { ok: true, savedAt };
   } catch (err) {
     return {
@@ -515,12 +571,12 @@ export function saveGameToStorage(
 
 export function loadGameFromStorage(
   slot?: number
-): { data: SaveDataV3 | null; corrupted: boolean; migrated: boolean; slot: number; fromVersion?: number } {
+): { data: SaveDataV4 | null; corrupted: boolean; migrated: boolean; slot: number; fromVersion?: number } {
   const targetSlot = slot ?? getMostRecentSaveSlot();
   try {
-    const rawV3 = window.localStorage.getItem(slotKeyV3(targetSlot));
-    if (rawV3) {
-      const parsed = JSON.parse(rawV3) as Record<string, unknown>;
+    const rawV4 = window.localStorage.getItem(slotKeyV4(targetSlot));
+    if (rawV4) {
+      const parsed = JSON.parse(rawV4) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object' || parsed.version !== SAVE_VERSION) {
         return { data: null, corrupted: true, migrated: false, slot: targetSlot };
       }
@@ -533,8 +589,17 @@ export function loadGameFromStorage(
       const roadNetwork = sanitizeRoadNetwork(parsed.roadNetwork, mapId);
       const buildings = sanitizeBuildings(Array.isArray(parsed.buildings) ? parsed.buildings : []);
       const plots = Array.isArray(parsed.plots) ? (parsed.plots as UrbanPlot[]) : [];
+      const rawTerrain = parsed.terrain as SaveDataV4['terrain'] | undefined;
+      const terrain: SaveDataV4['terrain'] =
+        rawTerrain && rawTerrain.config
+          ? {
+              config: rawTerrain.config,
+              baseWaterLevel: typeof rawTerrain.baseWaterLevel === 'number' ? rawTerrain.baseWaterLevel : -0.35,
+              deltas: Array.isArray(rawTerrain.deltas) ? rawTerrain.deltas : [],
+            }
+          : { config: mapIdToDefaultConfig(mapId), baseWaterLevel: -0.35, deltas: [] };
 
-      const data: SaveDataV3 = {
+      const data: SaveDataV4 = {
         version: SAVE_VERSION,
         savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
         mode,
@@ -572,6 +637,11 @@ export function loadGameFromStorage(
         roadNetwork,
         buildings,
         plots,
+        terrain,
+        environment:
+          parsed.environment && typeof parsed.environment === 'object'
+            ? { ...createInitialEnvironmentState(), ...(parsed.environment as Partial<SaveDataV4['environment']>) }
+            : createInitialEnvironmentState(),
         districts: Array.isArray(parsed.districts) ? (parsed.districts as District[]) : [],
         loans: Array.isArray(parsed.loans) ? (parsed.loans as Loan[]) : [],
         taxes: sanitizeTaxes(parsed.taxes),
@@ -584,11 +654,20 @@ export function loadGameFromStorage(
           : [],
         tutorialDismissed: Boolean(parsed.tutorialDismissed),
         tutorialStep: typeof parsed.tutorialStep === 'number' ? parsed.tutorialStep : 0,
-        history: Array.isArray(parsed.history) ? (parsed.history as SaveDataV3['history']).slice(-48) : [],
+        history: Array.isArray(parsed.history) ? (parsed.history as SaveDataV4['history']).slice(-48) : [],
         settings: sanitizeSettings(parsed.settings),
       };
 
       return { data, corrupted: false, migrated: false, slot: targetSlot };
+    }
+
+    // Seamless migration from Stage 1 v3 save in the same slot
+    const rawV3 = window.localStorage.getItem(slotKeyV3(targetSlot));
+    if (rawV3) {
+      const v3 = JSON.parse(rawV3) as SaveDataV3;
+      if (v3 && v3.version === 3) {
+        return { data: migrateV3ToV4(v3), corrupted: false, migrated: true, slot: targetSlot, fromVersion: 3 };
+      }
     }
 
     // Seamless migration from v2 save in the same slot
@@ -596,7 +675,7 @@ export function loadGameFromStorage(
     if (rawV2) {
       const v2 = JSON.parse(rawV2) as SaveDataV2;
       if (v2 && v2.version === 2) {
-        return { data: migrateV2ToV3(v2), corrupted: false, migrated: true, slot: targetSlot, fromVersion: 2 };
+        return { data: migrateV3ToV4(migrateV2ToV3(v2)), corrupted: false, migrated: true, slot: targetSlot, fromVersion: 2 };
       }
     }
 
@@ -606,7 +685,7 @@ export function loadGameFromStorage(
       if (legacyRaw) {
         const legacy = JSON.parse(legacyRaw) as SaveDataV1;
         if (legacy && legacy.version === 1) {
-          return { data: migrateV1ToV3(legacy), corrupted: false, migrated: true, slot: 0, fromVersion: 1 };
+          return { data: migrateV3ToV4(migrateV1ToV3(legacy)), corrupted: false, migrated: true, slot: 0, fromVersion: 1 };
         }
       }
     }
@@ -619,6 +698,7 @@ export function loadGameFromStorage(
 
 export function deleteSavedGame(slot = 0): void {
   try {
+    window.localStorage.removeItem(slotKeyV4(slot));
     window.localStorage.removeItem(slotKeyV3(slot));
     window.localStorage.removeItem(slotKeyV2(slot));
   } catch {

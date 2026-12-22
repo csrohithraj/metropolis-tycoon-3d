@@ -9,6 +9,7 @@ import {
   Vec2,
 } from '../types/construction';
 import { sampleTerrainWorld } from '../systems/terrain';
+import { getActiveTerrainField } from '../terrain/heightfield';
 import {
   closestPointOnPolyline,
   getOBBCorners,
@@ -70,8 +71,11 @@ export function validateBuildingFootprint(
   let touchesWater = false;
   let outOfSector = false;
 
+  const field = getActiveTerrainField();
+  const half = field ? field.playableHalf : WORLD_HALF;
+
   for (const pt of [{ x, z }, ...corners]) {
-    if (Math.abs(pt.x) > WORLD_HALF || Math.abs(pt.z) > WORLD_HALF) {
+    if (Math.abs(pt.x) > half || Math.abs(pt.z) > half) {
       outOfSector = true;
     }
     if (!isPointInUnlockedSector(pt.x, pt.z, unlockedSectors)) {

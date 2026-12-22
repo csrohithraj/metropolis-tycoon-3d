@@ -9,11 +9,14 @@ import {
   Lock,
   MapPin,
   MousePointer2,
+  Mountain,
+  Redo2,
   RotateCw,
   Route,
   ShieldPlus,
   Store,
   Trees,
+  Undo2,
   X,
   Zap,
 } from 'lucide-react';
@@ -24,7 +27,9 @@ import { getRoadProfile } from '../data/roadProfiles';
 import { getBuildingFootprint } from '../data/buildingFootprints';
 import { findSnapPoint, validateProposedRoad } from '../construction/roadNetwork';
 import { validateBuildingFootprint } from '../construction/footprintValidation';
+import { checkConstructionInBrush } from '../terrain/sculpting';
 import { RoadDrawMode } from '../types/construction';
+import { TerrainBrushMode } from '../types/terrain';
 import { BuildingCategory, BuildingDefinition, ZoneType } from '../types/game';
 
 const CATEGORY_ICONS: Record<BuildingCategory, React.ReactNode> = {
@@ -76,11 +81,15 @@ function quickStat(def: BuildingDefinition): string {
 export const BuildPalette: React.FC = () => {
   const {
     state,
+    terrainField,
     dispatch,
     selectBuildType,
     selectZoneType,
     setToolMode,
     setConstructionOptions,
+    setTerrainBrush,
+    undoTerrain,
+    redoTerrain,
     rotateBuild,
   } = useGame();
   const [activeCategory, setActiveCategory] = useState<BuildingCategory>('roads');
@@ -147,8 +156,98 @@ export const BuildPalette: React.FC = () => {
     }
   }
 
+  const brushWarning = (() => {
+    if (state.toolMode !== 'terrain' || !state.hoveredWorldPoint) return null;
+    return checkConstructionInBrush(
+      state.hoveredWorldPoint.x,
+      state.hoveredWorldPoint.z,
+      state.terrainBrush.radius,
+      state.roadNetwork,
+      state.buildings,
+      terrainField.baseWaterLevel + state.environment.waterSurgeOffset
+    );
+  })();
+
   return (
     <div className="build-dock-wrapper">
+      {/* Stage 2 Terrain Sculpting Toolbar */}
+      {state.toolMode === 'terrain' && (
+        <div className="road-options-bar">
+          <div className="road-opt-group">
+            {(
+              [
+                ['raise', 'Raise'],
+                ['lower', 'Lower'],
+                ['smooth', 'Smooth'],
+                ['flatten', 'Flatten'],
+                ['level', 'Level'],
+              ] as Array<[TerrainBrushMode, string]>
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                className={`road-opt-chip ${state.terrainBrush.mode === m ? 'active' : ''}`}
+                onClick={() => setTerrainBrush({ mode: m })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="road-opt-slider">
+            <span>Size {state.terrainBrush.radius}u</span>
+            <input
+              type="range"
+              min={3}
+              max={22}
+              step={1}
+              value={state.terrainBrush.radius}
+              onChange={(e) => setTerrainBrush({ radius: Number(e.target.value) })}
+            />
+          </div>
+          <div className="road-opt-slider">
+            <span>Strength {Math.round(state.terrainBrush.strength * 100)}%</span>
+            <input
+              type="range"
+              min={0.1}
+              max={1}
+              step={0.05}
+              value={state.terrainBrush.strength}
+              onChange={(e) => setTerrainBrush({ strength: parseFloat(e.target.value) })}
+            />
+          </div>
+          {state.terrainBrush.mode === 'level' && (
+            <div className="road-opt-slider">
+              <span>Elev {state.terrainBrush.targetHeight.toFixed(1)}m</span>
+              <input
+                type="range"
+                min={-2.5}
+                max={8.0}
+                step={0.2}
+                value={state.terrainBrush.targetHeight}
+                onChange={(e) => setTerrainBrush({ targetHeight: parseFloat(e.target.value) })}
+              />
+            </div>
+          )}
+          <div className="road-opt-group">
+            <button
+              className="road-opt-chip"
+              disabled={state.terrainUndoStack.length === 0}
+              onClick={undoTerrain}
+              title="Undo Terrain Edit (Ctrl+Z)"
+            >
+              <Undo2 size={12} /> {state.terrainUndoStack.length}
+            </button>
+            <button
+              className="road-opt-chip"
+              disabled={state.terrainRedoStack.length === 0}
+              onClick={redoTerrain}
+              title="Redo Terrain Edit (Ctrl+Y)"
+            >
+              <Redo2 size={12} /> {state.terrainRedoStack.length}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Contextual Stage 1 Road Drawing Controls */}
       {state.toolMode === 'road_drag' && activeRoadProfile && (
         <div className="road-options-bar">
@@ -286,6 +385,22 @@ export const BuildPalette: React.FC = () => {
           </button>
         </div>
       )}
+      {state.toolMode === 'terrain' && (
+        <div className={`context-hint ${brushWarning?.submergedBuildings ? 'danger' : ''}`}>
+          <Mountain size={13} color="#4ade80" />
+          <strong>Terrain Sculpt ({state.terrainBrush.mode})</strong>
+          <span className="hint-cost">{terrainField.islands.length} landmass{terrainField.islands.length === 1 ? '' : 'es'}</span>
+          <span className="hint-sep">•</span>
+          <span>
+            {brushWarning?.message
+              ? brushWarning.message
+              : 'Left-click & drag to sculpt with smooth Gaussian falloff • Ctrl+Z undo • Right-drag orbit'}
+          </span>
+          <button className="hint-close" onClick={() => setToolMode('select')}>
+            <X size={13} />
+          </button>
+        </div>
+      )}
       {state.toolMode === 'bulldoze' && (
         <div className="context-hint danger">
           <Hammer size={13} />
@@ -325,6 +440,14 @@ export const BuildPalette: React.FC = () => {
           >
             <RotateCw size={14} />
             <span>{deg}°</span>
+          </button>
+          <button
+            className={`rail-btn ${state.toolMode === 'terrain' ? 'active' : ''}`}
+            onClick={() => setToolMode(state.toolMode === 'terrain' ? 'select' : 'terrain')}
+            title="Terrain Sculpting Tools"
+          >
+            <Mountain size={14} />
+            <span>Terrain</span>
           </button>
           <button
             className="rail-btn"

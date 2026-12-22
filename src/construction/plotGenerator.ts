@@ -3,6 +3,7 @@ import { getRoadProfile } from '../data/roadProfiles';
 import { MapId, ZoneType } from '../types/game';
 import { PlacedBuilding, RoadNetwork, UrbanPlot } from '../types/construction';
 import { sampleTerrainWorld } from '../systems/terrain';
+import { getActiveTerrainField } from '../terrain/heightfield';
 import {
   getOBBCorners,
   obbDistanceToPolyline,
@@ -46,6 +47,9 @@ export function generateUrbanPlots(
     angle: b.angle,
   }));
 
+  const field = getActiveTerrainField();
+  const half = field ? field.playableHalf : WORLD_HALF;
+
   for (const seg of Object.values(network.segments)) {
     if (seg.type === 'rail_track' || seg.type === 'road_highway') continue;
     if (seg.isBridge) continue;
@@ -72,7 +76,7 @@ export function generateUrbanPlots(
         const cx = pos.x + normal.x * side * offset;
         const cz = pos.z + normal.z * side * offset;
 
-        if (Math.abs(cx) > WORLD_HALF - 1 || Math.abs(cz) > WORLD_HALF - 1) continue;
+        if (Math.abs(cx) > half - 1 || Math.abs(cz) > half - 1) continue;
         if (!isPointInUnlockedSector(cx, cz, unlockedSectors)) continue;
 
         // Local +Z points back toward the road centerline!

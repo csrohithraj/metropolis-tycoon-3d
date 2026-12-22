@@ -11,6 +11,7 @@ import { getSectorIndex } from '../systems/terrain';
 interface FreeformInteractionProps {
   enabled: boolean;
   showGrid: boolean;
+  worldHalf: number;
   toolMode: ToolMode;
   mapId: MapId;
   unlockedSectors: number[];
@@ -20,6 +21,9 @@ interface FreeformInteractionProps {
   onHoverWorld: (pt: Vec2 | null) => void;
   onHoverPlot: (plotId: string | null) => void;
   onWorldClick: (pt: Vec2) => void;
+  onTerrainSculptStart?: (pt: Vec2) => void;
+  onTerrainSculptMove?: (pt: Vec2) => void;
+  onTerrainSculptEnd?: () => void;
   onPlotZone: (plotId: string) => void;
   onSelectBuilding: (buildingId: string | null) => void;
   onSelectRoad: (segmentId: string | null) => void;
@@ -29,6 +33,7 @@ interface FreeformInteractionProps {
 export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
   enabled,
   showGrid,
+  worldHalf,
   toolMode,
   unlockedSectors,
   buildings,
@@ -37,6 +42,9 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
   onHoverWorld,
   onHoverPlot,
   onWorldClick,
+  onTerrainSculptStart,
+  onTerrainSculptMove,
+  onTerrainSculptEnd,
   onPlotZone,
   onSelectBuilding,
   onSelectRoad,
@@ -44,6 +52,7 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
 }) => {
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const paintingZoneRef = useRef(false);
+  const sculptingRef = useRef(false);
 
   // Build subtle sector boundary boxes for locked sectors
   const lockedSectors = useMemo(() => {
@@ -84,11 +93,17 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
 
   const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
     if (!enabled) return;
+    const limit = worldHalf - 0.5;
     const pt: Vec2 = {
-      x: Math.max(-WORLD_HALF + 0.5, Math.min(WORLD_HALF - 0.5, e.point.x)),
-      z: Math.max(-WORLD_HALF + 0.5, Math.min(WORLD_HALF - 0.5, e.point.z)),
+      x: Math.max(-limit, Math.min(limit, e.point.x)),
+      z: Math.max(-limit, Math.min(limit, e.point.z)),
     };
     onHoverWorld(pt);
+
+    if (toolMode === 'terrain' && sculptingRef.current) {
+      onTerrainSculptMove?.(pt);
+      return;
+    }
 
     if (toolMode === 'zone') {
       const plot = findPlotAt(pt);
@@ -110,6 +125,12 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
     if (e.button !== 0) return;
     downPosRef.current = { x: e.clientX, y: e.clientY };
 
+    if (toolMode === 'terrain') {
+      sculptingRef.current = true;
+      onTerrainSculptStart?.({ x: e.point.x, z: e.point.z });
+      return;
+    }
+
     if (toolMode === 'zone') {
       paintingZoneRef.current = true;
       const plot = findPlotAt({ x: e.point.x, z: e.point.z });
@@ -119,8 +140,13 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
 
   const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
     paintingZoneRef.current = false;
+    if (sculptingRef.current) {
+      sculptingRef.current = false;
+      onTerrainSculptEnd?.();
+      return;
+    }
     if (!enabled || e.button !== 0) return;
-    if (toolMode === 'zone') return;
+    if (toolMode === 'zone' || toolMode === 'terrain') return;
 
     const down = downPosRef.current;
     downPosRef.current = null;
@@ -185,8 +211,8 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
       {/* Subtle Reference Grid (optional toggle via G) */}
       {showGrid && (
         <gridHelper
-          args={[WORLD_HALF * 2, 48, '#64748b', '#94a3b8']}
-          position={[0, 0.08, 0]}
+          args={[worldHalf * 2, Math.round(worldHalf), '#64748b', '#94a3b8']}
+          position={[0, 0.14, 0]}
           material-opacity={0.14}
           material-transparent
         />
@@ -224,6 +250,10 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
         onPointerMove={handlePointerMove}
         onPointerLeave={() => {
           paintingZoneRef.current = false;
+          if (sculptingRef.current) {
+            sculptingRef.current = false;
+            onTerrainSculptEnd?.();
+          }
           onHoverWorld(null);
           onHoverPlot(null);
         }}
@@ -234,7 +264,7 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
           onRightClickCancel();
         }}
       >
-        <planeGeometry args={[WORLD_HALF * 2, WORLD_HALF * 2]} />
+        <planeGeometry args={[worldHalf * 2 + 24, worldHalf * 2 + 24]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
     </group>

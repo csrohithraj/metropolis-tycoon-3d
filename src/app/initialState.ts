@@ -5,6 +5,9 @@ import { createEmptyRoadNetwork } from '../construction/roadNetwork';
 import { createFreeformScenarioCity } from '../construction/migration';
 import { buildingsToSyntheticEntities, calculateFreeformCityMetrics } from '../construction/metricsAdapter';
 import { ConstructionToolOptions } from '../types/construction';
+import { TerrainBrushOptions, WorldGenConfig } from '../types/terrain';
+import { mapIdToDefaultConfig } from '../terrain/heightfield';
+import { createInitialEnvironmentState } from '../terrain/environmentSim';
 import {
   GameMode,
   GameSettings,
@@ -12,7 +15,7 @@ import {
   MapId,
   NotificationItem,
   SandboxOptions,
-  SaveDataV3,
+  SaveDataV4,
 } from '../types/game';
 
 export const DEFAULT_SANDBOX: SandboxOptions = {
@@ -30,6 +33,13 @@ export const DEFAULT_CONSTRUCTION_OPTIONS: ConstructionToolOptions = {
   snapToGrid: false,
   snapToRoadFrontage: true,
   showPlots: false,
+};
+
+export const DEFAULT_TERRAIN_BRUSH: TerrainBrushOptions = {
+  mode: 'raise',
+  radius: 9,
+  strength: 0.45,
+  targetHeight: 1.0,
 };
 
 export function makeNotification(
@@ -53,6 +63,7 @@ export function createInitialGameState(
     scenarioId?: string | null;
     cityName?: string;
     sandboxOptions?: SandboxOptions;
+    worldConfig?: WorldGenConfig;
     screen?: 'menu' | 'playing';
     activeSlot?: number;
   },
@@ -61,6 +72,9 @@ export function createInitialGameState(
   const mode = config?.mode ?? 'career';
   const scenario = mode === 'scenario' ? getScenarioDefinition(config?.scenarioId ?? null) : null;
   const mapId = scenario ? scenario.mapId : (config?.mapId ?? 'harbor_bay');
+  const worldConfig: WorldGenConfig = config?.worldConfig
+    ? { ...config.worldConfig }
+    : mapIdToDefaultConfig(mapId);
   const sandboxOptions = config?.sandboxOptions ?? { ...DEFAULT_SANDBOX };
   const s = settings ? { ...settings } : { ...DEFAULT_SETTINGS };
 
@@ -131,6 +145,12 @@ export function createInitialGameState(
     roadNetwork: bundle.roadNetwork,
     buildings: bundle.buildings,
     plots: bundle.plots,
+    worldConfig,
+    terrainVersion: 1,
+    terrainBrush: { ...DEFAULT_TERRAIN_BRUSH },
+    terrainUndoStack: [],
+    terrainRedoStack: [],
+    environment: createInitialEnvironmentState(),
     districts: [],
     activeDistrictId: null,
     loans: [],
@@ -191,7 +211,7 @@ export function createInitialGameState(
 }
 
 export function hydrateStateFromSave(
-  save: SaveDataV3,
+  save: SaveDataV4,
   slot: number,
   migrated = false,
   fromVersion?: number
@@ -218,6 +238,7 @@ export function hydrateStateFromSave(
       scenarioId: save.scenarioId,
       cityName: save.cityName,
       sandboxOptions: save.sandboxOptions,
+      worldConfig: save.terrain.config,
       screen: 'playing',
       activeSlot: slot,
     },
@@ -243,6 +264,11 @@ export function hydrateStateFromSave(
     roadNetwork: save.roadNetwork,
     buildings: save.buildings,
     plots: save.plots,
+    worldConfig: save.terrain.config,
+    terrainVersion: 1,
+    terrainUndoStack: [],
+    terrainRedoStack: [],
+    environment: save.environment ?? createInitialEnvironmentState(),
     districts: save.districts,
     loans: save.loans,
     taxes: save.taxes,
@@ -277,7 +303,7 @@ export function hydrateStateFromSave(
         'success',
         migrated ? 'Legacy Save Migrated!' : 'City Loaded',
         migrated
-          ? `Migrated ${save.cityName} (v${fromVersion ?? 2} → v3 freeform roads & individual footprints, Day ${save.day}).`
+          ? `Migrated ${save.cityName} (v${fromVersion ?? 3} → v4 terrain & water, Day ${save.day}).`
           : `Welcome back to ${save.cityName} (Day ${save.day}).`
       ),
     ],

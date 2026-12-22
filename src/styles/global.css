@@ -1859,3 +1859,37 @@ kbd {
   width: 112px;
   accent-color: #38bdf8;
 }
+
+/* === Stage 2 World Generation & Environment Controls === */
+.worldgen-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.seed-input-row {
+  display: flex;
+  gap: 6px;
+}
+.seed-input-row .text-input {
+  padding: 6px 10px;
+}
+.worldgen-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 14px;
+}
+.env-event-pill {
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(245, 158, 11, 0.25);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  color: #fde68a;
+  font-size: 0.64rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .worldgen-row, .worldgen-sliders {
+    grid-template-columns: 1fr;
+  }
+}

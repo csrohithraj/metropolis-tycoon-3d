@@ -5,10 +5,13 @@ import { useGame } from '../app/GameContext';
 import { createFreeformShowcaseCity } from '../construction/migration';
 import { findSnapPoint, validateProposedRoad } from '../construction/roadNetwork';
 import { validateBuildingFootprint } from '../construction/footprintValidation';
+import { DEFAULT_WORLD_GEN, createTerrainField } from '../terrain/heightfield';
+import { createInitialEnvironmentState } from '../terrain/environmentSim';
 import { Vec2 } from '../types/construction';
 import { computeNightFactor } from './textures';
 import { SkyAndLighting } from './SkyAndLighting';
 import { Terrain } from './Terrain';
+import { TerrainBrushPreview } from './TerrainBrushPreview';
 import { CameraRig } from './CameraRig';
 import { FreeformRoads } from './FreeformRoads';
 import { FreeformBuildings } from './FreeformBuildings';
@@ -20,17 +23,25 @@ import { TrafficAndCitizens } from './TrafficAndCitizens';
 export const CityScene: React.FC = () => {
   const {
     state,
+    terrainField,
     dispatch,
     addFreeformRoad,
     placeFreeformBuilding,
     demolishFreeformAt,
+    terrainSculptStart,
+    terrainSculptMove,
+    terrainSculptEnd,
     setPlotZone,
   } = useGame();
   const [contextLost, setContextLost] = useState(false);
   const followPoseRef = useRef<{ pos: THREE.Vector3; dir: THREE.Vector3 } | null>(null);
 
+  const menuTerrainField = useMemo(() => createTerrainField(DEFAULT_WORLD_GEN), []);
+  const menuEnv = useMemo(() => createInitialEnvironmentState(), []);
   const showcaseCity = useMemo(() => createFreeformShowcaseCity(), []);
   const isMenu = state.screen === 'menu';
+  const activeTerrainField = isMenu ? menuTerrainField : terrainField;
+  const activeEnvironment = isMenu ? menuEnv : state.environment;
   const activeRoadNetwork = isMenu ? showcaseCity.roadNetwork : state.roadNetwork;
   const activeBuildings = isMenu ? showcaseCity.buildings : state.buildings;
   const activePlots = isMenu ? [] : state.plots;
@@ -264,7 +275,7 @@ export const CityScene: React.FC = () => {
         state.screen === 'playing' && state.toolMode === 'bulldoze'
           ? 'cursor-bulldoze'
           : state.screen === 'playing' &&
-              (state.toolMode === 'build' || state.toolMode === 'road_drag' || state.toolMode === 'zone' || state.toolMode === 'district')
+              (state.toolMode === 'build' || state.toolMode === 'road_drag' || state.toolMode === 'zone' || state.toolMode === 'district' || state.toolMode === 'terrain')
             ? 'cursor-build'
             : ''
       }`}
@@ -286,16 +297,30 @@ export const CityScene: React.FC = () => {
           });
         }}
       >
-        <SkyAndLighting timeOfDay={activeTime} quality={state.settings.quality} weather={activeWeather} />
-        <Terrain mapId={activeMapId} timeOfDay={activeTime} season={activeSeason} quality={state.settings.quality} />
+        <SkyAndLighting
+          timeOfDay={activeTime}
+          quality={state.settings.quality}
+          weather={activeWeather}
+          environment={activeEnvironment}
+        />
+        <Terrain
+          terrainField={activeTerrainField}
+          terrainVersion={isMenu ? 1 : state.terrainVersion}
+          mapId={activeMapId}
+          timeOfDay={activeTime}
+          season={activeSeason}
+          quality={state.settings.quality}
+          environment={activeEnvironment}
+        />
 
-        {/* Stage 1 Freeform Continuous Spline Roads + Instanced Props */}
+        {/* Stage 1 Freeform Continuous Spline Roads + Stage 2 Wet Asphalt Sheen */}
         <FreeformRoads
           network={activeRoadNetwork}
           nightFactor={nightFactor}
           selectedSegmentId={isMenu ? null : state.selectedRoadSegmentId}
           overlayMode={isMenu ? 'none' : state.overlayMode}
           roadCongestion={isMenu ? {} : state.metrics.traffic.roadCongestion}
+          wetness={activeEnvironment.wetness}
         />
 
         {/* Stage 1 Individual Footprint Buildings w/ Deep Terrain Foundations */}
@@ -333,6 +358,7 @@ export const CityScene: React.FC = () => {
         <FreeformInteraction
           enabled={!isMenu && !state.pausedMenuOpen}
           showGrid={!isMenu && state.settings.showGrid}
+          worldHalf={activeTerrainField.playableHalf}
           toolMode={state.toolMode}
           mapId={activeMapId}
           unlockedSectors={state.unlockedSectors}
@@ -342,11 +368,24 @@ export const CityScene: React.FC = () => {
           onHoverWorld={handleHoverWorld}
           onHoverPlot={handleHoverPlot}
           onWorldClick={handleWorldClick}
+          onTerrainSculptStart={terrainSculptStart}
+          onTerrainSculptMove={terrainSculptMove}
+          onTerrainSculptEnd={terrainSculptEnd}
           onPlotZone={setPlotZone}
           onSelectBuilding={(id) => dispatch({ type: 'SELECT_ENTITY', entityId: id })}
           onSelectRoad={(id) => dispatch({ type: 'SELECT_ROAD_SEGMENT', segmentId: id })}
           onRightClickCancel={handleRightClickCancel}
         />
+
+        {/* Stage 2 Live Terrain Sculpting Brush Preview */}
+        {!isMenu && !state.pausedMenuOpen && (
+          <TerrainBrushPreview
+            visible={state.toolMode === 'terrain'}
+            point={state.hoveredWorldPoint}
+            brush={state.terrainBrush}
+            field={activeTerrainField}
+          />
+        )}
 
         {/* Live Road Spline & Building Footprint Ghost Previews */}
         {!isMenu && !state.pausedMenuOpen && (

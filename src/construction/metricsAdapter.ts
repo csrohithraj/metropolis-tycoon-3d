@@ -20,6 +20,8 @@ import { worldToGrid } from '../systems/grid';
 import { calculateCityMetrics } from '../systems/population';
 import { sampleTerrainWorld } from '../systems/terrain';
 import { findNearestRoadForBuilding } from './footprintValidation';
+import { EnvironmentState } from '../types/terrain';
+import { getEnvironmentInfrastructureImpact } from '../terrain/environmentSim';
 
 /**
  * Converts a PlacedBuilding[] + RoadNetwork into lightweight synthetic PlacedEntity[]
@@ -61,6 +63,7 @@ export interface FreeformMetricsInput {
   weather: WeatherKind;
   unlockedResearch: string[];
   advancePopulation?: boolean;
+  environment?: EnvironmentState;
 }
 
 /**
@@ -83,6 +86,7 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
     weather,
     unlockedResearch,
     advancePopulation = false,
+    environment,
   } = input;
 
   const syntheticBuildings = buildingsToSyntheticEntities(buildings);
@@ -131,6 +135,8 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
   const roadCongestion: Record<string, number> = {};
 
   const transportBudgetMult = 0.65 + (budgets.transport / 100) * 0.35;
+  const envImpact = environment ? getEnvironmentInfrastructureImpact(environment) : null;
+  const envTrafficMult = envImpact ? envImpact.trafficSpeedMult : 1.0;
   const transitRelief = Math.min(0.45, baseMetrics.traffic.transitCoverage / 180);
   const cityTripFactor = Math.max(0.15, (baseMetrics.population + baseMetrics.jobs * 0.75) / Math.max(1, segList.length * 14));
 
@@ -153,7 +159,7 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
       8,
       profile.baseCapacity * (seg.laneCount / Math.max(1, profile.defaultLanes)) * seg.widthScale * transportBudgetMult
     );
-    const congestion = Math.max(0, Math.min(1, (segLoad * (1 - transitRelief)) / capacity));
+    const congestion = Math.max(0, Math.min(1, (segLoad * (1 - transitRelief)) / (capacity * envTrafficMult)));
     roadCongestion[seg.id] = Number(congestion.toFixed(2));
     if (congestion > 0.65) congestedCount += 1;
     weightedFlowSum += (1 - congestion * 0.85) * 100 * seg.length;
@@ -170,11 +176,28 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
   const avgFlow = totalLength > 0 ? Math.round(weightedFlowSum / totalLength) : 100;
   const equivRoadTiles = Math.round(totalLength / 2);
 
+  const adjustedUtilities = envImpact
+    ? (() => {
+        const powerDemand = Math.round(baseMetrics.utilities.powerDemand * envImpact.powerDemandMult);
+        const waterDemand = Math.round(baseMetrics.utilities.waterDemand * envImpact.waterDemandMult);
+        const waterProduced = Math.round(baseMetrics.utilities.waterProduced * envImpact.waterSupplyMult);
+        return {
+          ...baseMetrics.utilities,
+          powerDemand,
+          waterDemand,
+          waterProduced,
+          blackout: powerDemand > 0 && baseMetrics.utilities.powerProduced < powerDemand,
+          waterShortage: waterDemand > 0 && waterProduced < waterDemand,
+        };
+      })()
+    : baseMetrics.utilities;
+
   return {
     ...baseMetrics,
     totalRoads: Math.max(segList.length, equivRoadTiles),
     roadConnectedRatio,
     cityValue: baseMetrics.cityValue + roadValue,
+    utilities: adjustedUtilities,
     economy: {
       ...baseMetrics.economy,
       roadMaintenance: roadMaint,

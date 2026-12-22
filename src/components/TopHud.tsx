@@ -202,12 +202,20 @@ export const TopHud: React.FC = () => {
 
       {/* Right: Date/Weather, Speed, Overlays, Camera, Dashboard, Utilities */}
       <div className="hud-right-group">
-        <div className="hud-clock" title={`${cal.label} (${cal.season}) • Weather: ${state.settings.weather}`}>
+        <div
+          className="hud-clock"
+          title={`${cal.label} (${cal.season}) • ${state.environment.temperatureC}°C • Wind ${state.environment.windSpeed.toFixed(1)}× • Event: ${state.environment.eventLabel}${state.environment.waterSurgeOffset !== 0 ? ` • Tide ${state.environment.waterSurgeOffset >= 0 ? '+' : ''}${state.environment.waterSurgeOffset.toFixed(2)}m` : ''}`}
+        >
           <Calendar size={13} />
           <span>{cal.label}</span>
           <span className="clock-sep">|</span>
           {weatherIcon}
           <span>{formatClock(state.settings.timeOfDay)}</span>
+          <span className="clock-sep">|</span>
+          <span>{Math.round(state.environment.temperatureC)}°C</span>
+          {state.environment.activeEvent !== 'none' && (
+            <span className="env-event-pill">{state.environment.eventLabel}</span>
+          )}
         </div>
 
         <div className="speed-controls" role="group" aria-label="Simulation speed">

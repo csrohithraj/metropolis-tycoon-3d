@@ -1,7 +1,14 @@
 import { GRID_SIZE, SECTOR_GRID_COUNT, SECTOR_SIZE, TILE_SIZE, WORLD_HALF } from '../data/constants';
 import { MapId } from '../types/game';
+import {
+  BASE_WATER_LEVEL,
+  getActiveTerrainField,
+  getActiveWaterLevel,
+  sampleFieldHeight,
+  sampleFieldSlope,
+} from '../terrain/heightfield';
 
-export const WATER_LEVEL = -0.35;
+export const WATER_LEVEL = BASE_WATER_LEVEL;
 
 export interface TerrainSample {
   height: number; // world Y elevation at point
@@ -44,6 +51,24 @@ function fbm(x: number, z: number, seed: number): number {
  * continuous rolling mainland hills (no artificial floating cones) and clean coastal water.
  */
 export function sampleTerrainWorld(wx: number, wz: number, mapId: MapId): TerrainSample {
+  // Stage 2: when an editable TerrainField is active, delegate ALL road/building/plot sampling to it!
+  const field = getActiveTerrainField();
+  if (field) {
+    const h = sampleFieldHeight(wx, wz, field);
+    const slope = sampleFieldSlope(wx, wz, field);
+    const wl = getActiveWaterLevel();
+    const isWater = h < wl;
+    const isBeach = !isWater && h < wl + 0.34;
+    const isHighland = h > 2.6;
+    let biome: TerrainSample['biome'] = 'grass';
+    if (isWater) biome = 'water';
+    else if (isBeach) biome = 'beach';
+    else if (h > 4.6 || slope > 0.55) biome = 'rock';
+    else if (h > 2.0) biome = 'hill';
+    else if (fbm((wx / WORLD_HALF) * 4.5 + 11, (wz / WORLD_HALF) * 4.5 + 11, 77) > 0.56) biome = 'forest';
+    return { height: h, isWater, isBeach, isHighland, biome };
+  }
+
   const nx = wx / WORLD_HALF; // -1..1 inside buildable 96x96 region
   const nz = wz / WORLD_HALF;
   const distFromCenter = Math.hypot(nx, nz);

@@ -5,6 +5,13 @@ import {
   UrbanPlot,
   Vec2,
 } from './construction';
+import {
+  EnvironmentState,
+  SerializableTerrainData,
+  TerrainBrushOptions,
+  TerrainEditOp,
+  WorldGenConfig,
+} from './terrain';
 
 export type BuildingCategory =
   | 'roads'
@@ -96,7 +103,7 @@ export type ZoneType =
 
 export type MapId = 'harbor_bay' | 'twin_rivers' | 'highland_mesa';
 export type GameMode = 'career' | 'sandbox' | 'scenario';
-export type ToolMode = 'select' | 'build' | 'bulldoze' | 'zone' | 'district' | 'road_drag';
+export type ToolMode = 'select' | 'build' | 'bulldoze' | 'zone' | 'district' | 'road_drag' | 'terrain';
 export type QualityLevel = 'low' | 'medium' | 'high' | 'ultra';
 export type ScreenMode = 'menu' | 'playing';
 export type SimulationSpeed = 0 | 1 | 2 | 4;
@@ -446,6 +453,7 @@ export interface GameSettings {
   autoDayNight: boolean;
   timeOfDay: number;
   autoWeather: boolean;
+  autoEvents?: boolean;
   weather: WeatherKind;
   season: SeasonKind;
   showGrid: boolean;
@@ -497,6 +505,13 @@ export interface GameState {
   roadNetwork: RoadNetwork;
   buildings: PlacedBuilding[];
   plots: UrbanPlot[];
+  // Stage 2 Terrain, Water, Islands & Environment State
+  worldConfig: WorldGenConfig;
+  terrainVersion: number;
+  terrainBrush: TerrainBrushOptions;
+  terrainUndoStack: TerrainEditOp[];
+  terrainRedoStack: TerrainEditOp[];
+  environment: EnvironmentState;
   districts: District[];
   activeDistrictId: string | null;
   loans: Loan[];
@@ -648,6 +663,12 @@ export interface SaveDataV3 {
   tutorialStep: number;
   history: CityHistoryPoint[];
   settings: GameSettings;
+}
+
+export interface SaveDataV4 extends Omit<SaveDataV3, 'version'> {
+  version: 4;
+  terrain: SerializableTerrainData;
+  environment: EnvironmentState;
 }
 
 export interface SaveSlotSummary {

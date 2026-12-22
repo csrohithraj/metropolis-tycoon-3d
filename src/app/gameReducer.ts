@@ -44,6 +44,13 @@ import {
   Vec2,
 } from '../types/construction';
 import {
+  TerrainBrushOptions,
+  TerrainEditOp,
+  WorldGenConfig,
+} from '../types/terrain';
+import { stepEnvironmentPhysics } from '../terrain/environmentSim';
+import { getActiveTerrainField, setActiveWaterLevel } from '../terrain/heightfield';
+import {
   BuildingTypeId,
   CameraPreset,
   DistrictPolicies,
@@ -55,7 +62,7 @@ import {
   NotificationItem,
   OverlayMode,
   SandboxOptions,
-  SaveDataV3,
+  SaveDataV4,
   ServiceBudgets,
   SimulationSpeed,
   TaxRates,
@@ -73,10 +80,15 @@ export type GameAction =
         scenarioId?: string | null;
         cityName?: string;
         sandboxOptions?: SandboxOptions;
+        worldConfig?: WorldGenConfig;
         activeSlot?: number;
       };
     }
-  | { type: 'LOAD_SAVE'; save: SaveDataV3; slot: number; migrated?: boolean; fromVersion?: number }
+  | { type: 'LOAD_SAVE'; save: SaveDataV4; slot: number; migrated?: boolean; fromVersion?: number }
+  | { type: 'SET_TERRAIN_BRUSH'; patch: Partial<TerrainBrushOptions> }
+  | { type: 'BUMP_TERRAIN_VERSION'; op?: TerrainEditOp; synced?: { roadNetwork: RoadNetwork; buildings: PlacedBuilding[]; plots: UrbanPlot[]; warnings: number } }
+  | { type: 'TERRAIN_UNDO_RECORDED'; op: TerrainEditOp; synced: { roadNetwork: RoadNetwork; buildings: PlacedBuilding[]; plots: UrbanPlot[] } }
+  | { type: 'TERRAIN_REDO_RECORDED'; op: TerrainEditOp; synced: { roadNetwork: RoadNetwork; buildings: PlacedBuilding[]; plots: UrbanPlot[] } }
   | { type: 'RETURN_TO_MENU' }
   | { type: 'SET_TOOL_MODE'; mode: ToolMode }
   | { type: 'SELECT_BUILD_TYPE'; buildType: BuildingTypeId | null }
@@ -160,6 +172,7 @@ function recalcFreeform(
     weather: overrides?.settings?.weather ?? state.settings.weather,
     unlockedResearch: overrides?.unlockedResearch ?? state.unlockedResearch,
     advancePopulation,
+    environment: overrides?.environment ?? state.environment,
   });
 }
 
@@ -199,6 +212,62 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
     case 'LOAD_SAVE':
       return hydrateStateFromSave(action.save, action.slot, Boolean(action.migrated), action.fromVersion);
+
+    case 'SET_TERRAIN_BRUSH':
+      return { ...state, terrainBrush: { ...state.terrainBrush, ...action.patch } };
+
+    case 'BUMP_TERRAIN_VERSION': {
+      const nextUndo = action.op
+        ? [...state.terrainUndoStack.slice(-39), action.op]
+        : state.terrainUndoStack;
+      const nextRedo = action.op ? [] : state.terrainRedoStack;
+      let nextNotifications = state.notifications;
+      if (action.synced && action.synced.warnings > 0) {
+        nextNotifications = pushNotification(
+          state,
+          makeNotification(
+            'warning',
+            'Flood Risk Warning',
+            `${action.synced.warnings} building foundation(s) touched water — raise terrain or relocate.`
+          )
+        );
+      }
+      return {
+        ...state,
+        terrainVersion: state.terrainVersion + 1,
+        terrainUndoStack: nextUndo,
+        terrainRedoStack: nextRedo,
+        roadNetwork: action.synced ? action.synced.roadNetwork : state.roadNetwork,
+        buildings: action.synced ? action.synced.buildings : state.buildings,
+        entities: action.synced ? buildingsToSyntheticEntities(action.synced.buildings) : state.entities,
+        plots: action.synced ? action.synced.plots : state.plots,
+        notifications: nextNotifications,
+      };
+    }
+
+    case 'TERRAIN_UNDO_RECORDED':
+      return {
+        ...state,
+        terrainVersion: state.terrainVersion + 1,
+        terrainUndoStack: state.terrainUndoStack.slice(0, -1),
+        terrainRedoStack: [...state.terrainRedoStack.slice(-39), action.op],
+        roadNetwork: action.synced.roadNetwork,
+        buildings: action.synced.buildings,
+        entities: buildingsToSyntheticEntities(action.synced.buildings),
+        plots: action.synced.plots,
+      };
+
+    case 'TERRAIN_REDO_RECORDED':
+      return {
+        ...state,
+        terrainVersion: state.terrainVersion + 1,
+        terrainUndoStack: [...state.terrainUndoStack.slice(-39), action.op],
+        terrainRedoStack: state.terrainRedoStack.slice(0, -1),
+        roadNetwork: action.synced.roadNetwork,
+        buildings: action.synced.buildings,
+        entities: buildingsToSyntheticEntities(action.synced.buildings),
+        plots: action.synced.plots,
+      };
 
     case 'RETURN_TO_MENU':
       return {
@@ -933,6 +1002,21 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           ? pickNextWeather(state.settings.weather, cal.season, nextDay)
           : state.settings.weather;
 
+      // Stage 2: Step deterministic weather, temperature, wind, runoff, flood & snow physics
+      const activeField = getActiveTerrainField();
+      const nextEnvironment = stepEnvironmentPhysics({
+        prev: state.environment,
+        day: nextDay,
+        timeOfDay: state.settings.timeOfDay,
+        season: cal.season,
+        weather: nextWeather,
+        autoEvents: state.settings.autoEvents !== false,
+        field: activeField,
+      });
+      if (activeField) {
+        setActiveWaterLevel(activeField.baseWaterLevel + nextEnvironment.waterSurgeOffset);
+      }
+
       // Step 1: Grow street-aligned zoned UrbanPlots & upgrade mature buildings
       const dev = runFreeformZoneGrowthTick({
         plots: state.plots,
@@ -975,6 +1059,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         weather: nextWeather,
         unlockedResearch: state.unlockedResearch,
         advancePopulation: true,
+        environment: nextEnvironment,
       });
 
       const { totalIncome, maintenanceCost, netIncome } = nextMetrics.economy;
@@ -986,6 +1071,16 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       const nextDebtDays = nextMoney < 0 ? state.debtDays + 1 : 0;
 
       let nextNotifications = state.notifications;
+      if (nextEnvironment.activeEvent !== 'none' && nextEnvironment.activeEvent !== state.environment.activeEvent) {
+        nextNotifications = pushNotification(
+          { ...state, notifications: nextNotifications },
+          makeNotification(
+            'warning',
+            `Weather Event: ${nextEnvironment.eventLabel}`,
+            `Expected for ${nextEnvironment.eventDaysLeft} day(s). Water level ${nextEnvironment.waterSurgeOffset >= 0 ? '+' : ''}${nextEnvironment.waterSurgeOffset.toFixed(2)}m • ${nextEnvironment.temperatureC}°C.`
+          )
+        );
+      }
       if (!isUnlimited(state) && nextMoney < 0 && state.money >= 0) {
         nextNotifications = pushNotification(
           { ...state, notifications: nextNotifications },
@@ -1085,6 +1180,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         metrics: nextMetrics,
         history: nextHistory,
         settings: nextSettings,
+        environment: nextEnvironment,
         debtDays: nextDebtDays,
         notifications: nextNotifications,
       };
