@@ -4,7 +4,7 @@ import { MapId } from '../types/game';
 export const WATER_LEVEL = -0.35;
 
 export interface TerrainSample {
-  height: number; // world Y elevation at tile center
+  height: number; // world Y elevation at point
   isWater: boolean;
   isBeach: boolean;
   isHighland: boolean;
@@ -40,76 +40,73 @@ function fbm(x: number, z: number, seed: number): number {
 
 /**
  * Pure deterministic terrain elevation in world units for any (wx, wz) point.
- * Ensures the playable center remains gently flat/buildable while hills, coves,
- * rivers, and coastlines frame a rich natural landscape.
+ * Provides a large, open, cleanly buildable 96x96 playable basin surrounded by
+ * continuous rolling mainland hills (no artificial floating cones) and clean coastal water.
  */
 export function sampleTerrainWorld(wx: number, wz: number, mapId: MapId): TerrainSample {
-  const nx = wx / WORLD_HALF; // -1..1 inside buildable grid
-  const nz = wz / WORLD_HALF; // -1..1 inside buildable grid
+  const nx = wx / WORLD_HALF; // -1..1 inside buildable 96x96 region
+  const nz = wz / WORLD_HALF;
   const distFromCenter = Math.hypot(nx, nz);
 
-  let h = 0.0;
+  let h = 0.12;
 
   if (mapId === 'harbor_bay') {
-    const n = fbm(nx * 2.1 + 3, nz * 2.1 + 3, 101);
-    const nFine = fbm(nx * 4.2 + 8, nz * 4.2 + 8, 131);
-    // Gentle flat basin across central playable sector
-    const flatMask = Math.min(1, Math.max(0, (distFromCenter - 0.38) / 0.55));
-    // Hills north-west & north-east
-    const northRidge = Math.max(0, -nz - 0.22) * (1.2 + n * 4.8);
-    // Scenic bay along east & south-east coastline (leaving central highway corridor dry!)
-    const bayDist = Math.hypot(nx - 0.92, nz - 0.42);
-    const eastBay = Math.max(0, 0.72 - bayDist) * 4.2;
-    const outerSea = Math.max(0, distFromCenter - 1.08) * 5.2;
-    // Keep southern central highway dry
-    const highwayCorridor = Math.exp(-Math.pow(wx / 6.5, 2)) * (nz > 0.15 ? 1 : 0);
+    const n = fbm(nx * 1.6 + 3, nz * 1.6 + 3, 101);
+    const nFine = fbm(nx * 3.4 + 8, nz * 3.4 + 8, 131);
+    // Broad flat meadow basin covering almost the entire playable center
+    const flatMask = Math.min(1, Math.max(0, (distFromCenter - 0.52) / 0.55));
+    // Gentle rolling mainland foothills to the North & West (continuous beyond map edge)
+    const northWestSlope = Math.max(0, -nz - 0.45) * (1.2 + n * 3.2) + Math.max(0, -nx - 0.72) * (0.8 + n * 2.2);
+    // Clean scenic bay along the East & South-East coast
+    const bayDist = Math.hypot(nx - 1.15, nz - 0.55);
+    const eastBay = Math.max(0, 0.85 - bayDist) * 3.8;
+    const outerSouthEastSea = Math.max(0, nx * 0.5 + nz * 0.85 - 1.25) * 4.5;
+    // Keep southern highway corridor dry
+    const highwayCorridor = Math.exp(-Math.pow(wx / 7.5, 2)) * (nz > 0.15 ? 1 : 0);
 
-    h = 0.08 + flatMask * (n - 0.44) * 2.4 + northRidge + (nFine - 0.5) * 0.35 - eastBay - outerSea;
-    h = h * (1 - highwayCorridor * 0.72) + 0.05 * (highwayCorridor * 0.72);
-    // Guarantee central build zone is smooth & dry
-    if (distFromCenter < 0.35) {
-      h = Math.max(0.02, Math.min(0.28, h * 0.25 + 0.06));
+    h = 0.12 + flatMask * (n - 0.44) * 1.8 + northWestSlope + (nFine - 0.5) * 0.18 - eastBay - outerSouthEastSea;
+    h = h * (1 - highwayCorridor * 0.78) + 0.1 * (highwayCorridor * 0.78);
+    // Smooth dry buildable center — eliminate stray beach/sand spots!
+    if (distFromCenter < 0.54) {
+      h = Math.max(0.08, Math.min(0.32, h * 0.25 + 0.1));
     }
   } else if (mapId === 'twin_rivers') {
-    const n = fbm(nx * 2.2 + 5, nz * 2.2 + 5, 207);
-    const river1X = -0.36 + Math.sin(nz * 3.1) * 0.16;
-    const river2X = 0.38 + Math.cos(nz * 2.6 + 0.8) * 0.16;
+    const n = fbm(nx * 1.7 + 5, nz * 1.7 + 5, 207);
+    const river1X = -0.44 + Math.sin(nz * 2.6) * 0.14;
+    const river2X = 0.44 + Math.cos(nz * 2.4 + 0.8) * 0.14;
     const d1 = Math.abs(nx - river1X);
     const d2 = Math.abs(nx - river2X);
-    const carve1 = Math.exp(-Math.pow(d1 / 0.085, 2)) * 1.95;
-    const carve2 = Math.exp(-Math.pow(d2 / 0.075, 2)) * 1.8;
-    const outerSea = Math.max(0, distFromCenter - 1.12) * 5.0;
-    const sideHills = Math.max(0, Math.abs(nx) - 0.6) * (n * 4.0);
-    // Keep dead-center crossing gently dry for easy starter city
-    const centerIsland = Math.exp(-Math.pow(distFromCenter / 0.34, 2));
-    h = 0.12 + (n - 0.42) * 1.4 + sideHills - Math.max(carve1, carve2) * (1 - centerIsland * 0.72) - outerSea;
+    const carve1 = Math.exp(-Math.pow(d1 / 0.085, 2)) * 1.85;
+    const carve2 = Math.exp(-Math.pow(d2 / 0.075, 2)) * 1.75;
+    const sideHills = Math.max(0, Math.abs(nx) - 0.78) * (0.9 + n * 2.8);
+    const centerIsland = Math.exp(-Math.pow(distFromCenter / 0.38, 2));
+    h = 0.16 + (n - 0.45) * 1.0 + sideHills - Math.max(carve1, carve2) * (1 - centerIsland * 0.76);
   } else {
     // highland_mesa
-    const n = fbm(nx * 2.4 + 2, nz * 2.4 + 2, 319);
-    const lakeDist = Math.hypot(nx - 0.36, nz + 0.32);
-    const lake = Math.max(0, 0.34 - lakeDist) * 5.2;
-    const westMesa = Math.max(0, -nx - 0.15) * (0.9 + n * 2.6);
-    const terraced = Math.round((westMesa + (n - 0.45) * 1.4) * 1.4) / 1.4;
-    const rim = Math.max(0, distFromCenter - 1.05) * 4.2;
-    h = 0.15 + terraced * 0.8 - lake - rim;
-    if (distFromCenter < 0.3) {
-      h = Math.max(0.08, Math.min(0.32, h * 0.3 + 0.12));
+    const n = fbm(nx * 1.9 + 2, nz * 1.9 + 2, 319);
+    const lakeDist = Math.hypot(nx - 0.42, nz + 0.36);
+    const lake = Math.max(0, 0.32 - lakeDist) * 4.8;
+    const westMesa = Math.max(0, -nx - 0.28) * (0.8 + n * 2.2);
+    const terraced = Math.round((westMesa + (n - 0.45) * 1.1) * 1.3) / 1.3;
+    h = 0.18 + terraced * 0.72 - lake;
+    if (distFromCenter < 0.42) {
+      h = Math.max(0.1, Math.min(0.32, h * 0.25 + 0.12));
     }
   }
 
-  // Clamp reasonable elevations
-  h = Math.max(-2.6, Math.min(7.5, h));
+  // Clamp elevations so horizon foothills stay gentle and natural
+  h = Math.max(-2.6, Math.min(8.5, h));
 
   const isWater = h < WATER_LEVEL;
-  const isBeach = !isWater && h < WATER_LEVEL + 0.34;
+  const isBeach = !isWater && h < WATER_LEVEL + 0.26;
   const isHighland = h > 2.2;
 
   let biome: TerrainSample['biome'] = 'grass';
   if (isWater) biome = 'water';
   else if (isBeach) biome = 'beach';
-  else if (h > 3.6) biome = 'rock';
-  else if (h > 1.85) biome = 'hill';
-  else if (fbm(nx * 5 + 11, nz * 5 + 11, 77) > 0.56) biome = 'forest';
+  else if (h > 4.1) biome = 'rock';
+  else if (h > 1.9) biome = 'hill';
+  else if (fbm(nx * 4.5 + 11, nz * 4.5 + 11, 77) > 0.56) biome = 'forest';
 
   return { height: h, isWater, isBeach, isHighland, biome };
 }
@@ -122,7 +119,6 @@ export function sampleTileTerrain(gx: number, gz: number, mapId: MapId): Terrain
 
 /**
  * Returns the surface Y elevation where a placed building or road sits on (gx, gz).
- * Bridges sit neatly above WATER_LEVEL.
  */
 export function getBuildSurfaceY(gx: number, gz: number, mapId: MapId, isBridge = false): number {
   const s = sampleTileTerrain(gx, gz, mapId);
@@ -177,28 +173,27 @@ export interface NatureProp {
 export function generateWorldNatureProps(mapId: MapId): NatureProp[] {
   const props: NatureProp[] = [];
   const seed = mapId === 'harbor_bay' ? 101 : mapId === 'twin_rivers' ? 207 : 319;
-  const total = 420;
+  const total = 520;
   for (let i = 0; i < total; i++) {
     const r1 = hash2(i, 1, seed);
     const r2 = hash2(i, 2, seed);
     const r3 = hash2(i, 3, seed);
     const r4 = hash2(i, 4, seed);
-    // Ring outside core starter area out to hills & surrounding coast
+    // Natural outer woodland belt leaving the vast 96x96 playable meadow open
     const angle = r1 * Math.PI * 2;
-    const dist = 36 + r2 * 56;
+    const dist = 42 + r2 * 76;
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
-    // Leave southern highway bridge corridor clear
-    if (z > WORLD_HALF - 4 && Math.abs(x) < 6) continue;
+    if (z > WORLD_HALF - 4 && Math.abs(x) < 7) continue;
     const s = sampleTerrainWorld(x, z, mapId);
     if (s.isWater || s.isBeach) continue;
     const kind: NatureProp['kind'] =
-      s.biome === 'rock' || r3 > 0.87 ? 'rock' : r4 > 0.42 ? 'pine' : 'broadleaf';
+      s.biome === 'rock' || r3 > 0.88 ? 'rock' : r4 > 0.44 ? 'pine' : 'broadleaf';
     props.push({
       x,
       y: s.height,
       z,
-      scale: kind === 'rock' ? 0.55 + r3 * 1.1 : 0.78 + r3 * 0.95,
+      scale: kind === 'rock' ? 0.5 + r3 * 0.95 : 0.72 + r3 * 0.9,
       rotY: r4 * Math.PI * 2,
       kind,
       colorVariant: i % 4,

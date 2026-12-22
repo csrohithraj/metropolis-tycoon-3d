@@ -17,7 +17,7 @@ interface CameraRigProps {
   followPoseRef: React.MutableRefObject<{ pos: THREE.Vector3; dir: THREE.Vector3 } | null>;
 }
 
-const AERIAL_POS = new THREE.Vector3(28, 30, 34);
+const AERIAL_POS = new THREE.Vector3(38, 36, 46);
 const AERIAL_TARGET = new THREE.Vector3(0, 0, 0);
 
 export const CameraRig: React.FC<CameraRigProps> = ({
@@ -48,7 +48,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   useEffect(() => {
     if (presetTrigger === 0 || screen !== 'playing') return;
     if (cameraPreset === 'aerial') {
-      desiredPosRef.current = new THREE.Vector3(28, 34, 38);
+      desiredPosRef.current = new THREE.Vector3(38, 36, 46);
       desiredTargetRef.current = new THREE.Vector3(0, 0, 0);
     } else if (cameraPreset === 'district') {
       desiredPosRef.current = new THREE.Vector3(14, 15, 18);
@@ -91,12 +91,12 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     const controls = controlsRef.current;
     if (!controls) return;
 
-    // Cinematic Menu Orbit over showcase metropolis
+    // Cinematic Menu Orbit pulled back nicely so the entire curved metropolis sits right of menu card
     if (screen === 'menu') {
-      const t = clock.elapsedTime * 0.13;
-      const r = 34;
-      camera.position.set(Math.cos(t) * r, 19 + Math.sin(t * 0.65) * 3.5, Math.sin(t) * r);
-      controls.target.set(0, 2.2, 0);
+      const t = clock.elapsedTime * 0.11;
+      const r = 48;
+      camera.position.set(Math.cos(t) * r + 4, 24 + Math.sin(t * 0.6) * 3.0, Math.sin(t) * r + 4);
+      controls.target.set(-5, 3.0, -2);
       controls.update();
       return;
     }
@@ -198,7 +198,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       enableDamping
       dampingFactor={0.08}
       minDistance={6}
-      maxDistance={105}
+      maxDistance={155}
       minPolarAngle={0.22}
       maxPolarAngle={Math.PI / 2 - 0.1}
       screenSpacePanning={false}

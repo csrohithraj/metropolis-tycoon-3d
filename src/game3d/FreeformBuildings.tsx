@@ -15,13 +15,13 @@ interface FreeformBuildingsProps {
 }
 
 const apronColorsByCategory: Record<string, string> = {
-  residential: '#73a661',
-  commercial: '#cbd5e1',
-  industrial: '#9ca3af',
-  services: '#d8dee6',
-  utilities: '#94a3b8',
-  transport: '#b8c2cc',
-  landscaping: '#639d52',
+  residential: '#6a9659',
+  commercial: '#b8c2ce',
+  industrial: '#8c96a4',
+  services: '#cdd5df',
+  utilities: '#8b95a3',
+  transport: '#aeb8c4',
+  landscaping: '#5d8c4d',
 };
 
 const SingleFreeformBuilding: React.FC<{
@@ -34,7 +34,7 @@ const SingleFreeformBuilding: React.FC<{
   const def = BUILDING_CATALOG[building.type];
   const fp = getBuildingFootprint(building.type);
 
-  // Smooth pop-in scale animation on new placement or level upgrade
+  // Smooth pop-in scale animation on placement or upgrade
   useFrame(() => {
     const g = animRef.current;
     if (!g) return;
@@ -47,59 +47,91 @@ const SingleFreeformBuilding: React.FC<{
       g.scale.set(1, 1, 1);
     } else {
       const ease = 1 - Math.pow(1 - Math.max(0, elapsed), 3);
-      g.scale.set(0.86 + 0.14 * ease, 0.25 + 0.75 * ease, 0.86 + 0.14 * ease);
+      g.scale.set(0.88 + 0.12 * ease, 0.25 + 0.75 * ease, 0.88 + 0.12 * ease);
     }
   });
 
-  // Scale our rich 54 architectural models from legacy ~1.8x1.8 footprint into
-  // each building's real individual width × depth × height proportion!
-  const scaleX = building.width / 1.9;
-  const scaleZ = building.depth / 1.9;
-  const scaleY = useMemo(() => {
-    const baseRatio = Math.max(0.75, Math.min(1.55, (scaleX + scaleZ) * 0.52));
-    // Keep tall skyscrapers dramatic while ensuring cozy houses stay human-scale
-    if (def.category === 'utilities' && building.type === 'wind_turbine') return 1.15;
-    if (building.type === 'landmark_tower' || building.type === 'corporate_skyscraper') {
-      return Math.max(1.15, baseRatio * 1.1);
+  // Use UNIFORM scaling derived from the smaller lot dimension so circular roofs,
+  // helipad H markings, cafe umbrellas, doors, and windows are NEVER distorted or stretched!
+  const uniformScale = useMemo(() => {
+    const minSide = Math.min(building.width, building.depth);
+    const base = minSide / 2.0;
+    if (building.type === 'stadium') return Math.max(1.4, Math.min(2.6, base * 0.95));
+    if (building.type === 'university' || building.type === 'hospital' || building.type === 'rail_station') {
+      return Math.max(1.1, Math.min(1.85, base * 0.95));
     }
-    return baseRatio;
-  }, [scaleX, scaleZ, def.category, building.type]);
+    if (building.type === 'landmark_tower' || building.type === 'corporate_skyscraper') {
+      return Math.max(1.25, Math.min(1.95, base * 0.96));
+    }
+    if (building.type === 'wind_turbine') return 1.15;
+    if (building.type === 'waterfront_plaza') return Math.max(1.0, Math.min(1.35, base * 0.92));
+    return Math.max(0.85, Math.min(1.7, base * 0.96));
+  }, [building.width, building.depth, building.type]);
 
-  const foundationDepth = fp.foundationExtraDepth + 0.85;
+  const foundationDepth = fp.foundationExtraDepth + 0.9;
   const apronColor =
     overlayMode === 'land_value'
       ? '#38bdf8'
       : overlayMode === 'pollution' && def.pollution
         ? '#f97316'
-        : apronColorsByCategory[def.category] ?? '#b6c0cc';
+        : apronColorsByCategory[def.category] ?? '#aeb8c4';
 
   const isLandscape = def.category === 'landscaping' || building.type === 'trees';
+  const showParkingStripes =
+    (def.category === 'commercial' && building.width >= 3.5) ||
+    building.type === 'shopping_mall' ||
+    building.type === 'hospital' ||
+    building.type === 'stadium';
 
   return (
     <group position={[building.x, building.y, building.z]} rotation={[0, building.angle, 0]}>
-      {/* Deep terrain-conforming concrete foundation block (never floats on slopes!) */}
-      <mesh receiveShadow castShadow position={[0, -foundationDepth * 0.5 + 0.02, 0]}>
-        <boxGeometry args={[building.width + 0.08, foundationDepth, building.depth + 0.08]} />
-        <meshStandardMaterial color={isLandscape ? '#5b8a4b' : '#788496'} roughness={0.94} />
+      {/* Deep recessed terrain-conforming concrete foundation block (never floats on slopes!) */}
+      <mesh receiveShadow castShadow position={[0, -foundationDepth * 0.5 + 0.015, 0]}>
+        <boxGeometry args={[building.width, foundationDepth, building.depth]} />
+        <meshStandardMaterial color={isLandscape ? '#557d47' : '#6c7788'} roughness={0.95} />
       </mesh>
 
-      {/* Footprint-proportioned Lot Apron / Curb Pad */}
-      <mesh receiveShadow position={[0, 0.028, 0]}>
-        <boxGeometry args={[building.width + 0.06, 0.056, building.depth + 0.06]} />
+      {/* Clean single footprint-proportioned Lot Pad (sits subtly at ground height) */}
+      <mesh receiveShadow position={[0, 0.018, 0]}>
+        <boxGeometry args={[building.width, 0.036, building.depth]} />
         <meshStandardMaterial color={apronColor} roughness={0.92} />
       </mesh>
 
-      {/* Subtle Front Walkway / Driveway connecting local +Z facade to street */}
+      {/* Subtle landscaped / paved apron extras filling wider rectangular lots naturally */}
+      {showParkingStripes && (
+        <group position={[building.width * 0.36, 0.042, building.depth * 0.12]}>
+          <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[Math.min(1.4, building.width * 0.22), building.depth * 0.65]} />
+            <meshStandardMaterial color="#475569" roughness={0.9} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Subtle Front Walkway / Driveway connecting local +Z entrance toward the street */}
       {fp.hasDriveway && (
-        <mesh receiveShadow position={[0, 0.06, building.depth * 0.34]}>
-          <boxGeometry args={[Math.min(0.68, building.width * 0.28), 0.015, building.depth * 0.32]} />
+        <mesh receiveShadow position={[0, 0.042, building.depth * 0.35]}>
+          <boxGeometry args={[Math.min(0.66, building.width * 0.26), 0.014, building.depth * 0.28]} />
           <meshStandardMaterial color="#cbd5e1" roughness={0.86} />
         </mesh>
       )}
 
-      {/* Animated Detailed Architectural Mesh scaled cleanly to individual footprint */}
-      <group ref={animRef} position={[0, 0.025, 0]}>
-        <group scale={[scaleX, scaleY, scaleZ]}>
+      {/* Crisp small ornamental yard/plaza trees filling rectangular setbacks */}
+      {fp.hasLandscaping && building.width > 3.2 && !isLandscape && (
+        <>
+          <mesh castShadow position={[-building.width * 0.42, 0.34, building.depth * 0.36]}>
+            <sphereGeometry args={[0.22, 7, 7]} />
+            <meshStandardMaterial color="#3c7a49" roughness={0.9} />
+          </mesh>
+          <mesh castShadow position={[building.width * 0.42, 0.32, -building.depth * 0.32]}>
+            <sphereGeometry args={[0.2, 7, 7]} />
+            <meshStandardMaterial color="#478752" roughness={0.9} />
+          </mesh>
+        </>
+      )}
+
+      {/* Undistorted, Uniformly Scaled Detailed Architectural Mesh */}
+      <group ref={animRef} position={[0, 0.02, 0]}>
+        <group scale={[uniformScale, uniformScale, uniformScale]}>
           <BuildingMesh
             type={building.type}
             variant={building.variant}
@@ -112,32 +144,26 @@ const SingleFreeformBuilding: React.FC<{
       {/* Architectural OBB Selection Outline + Service Effect Radius Ring */}
       {isSelected && (
         <group position={[0, 0.095, 0]}>
-          {/* Front */}
-          <mesh position={[0, 0, building.depth * 0.5 + 0.14]}>
-            <boxGeometry args={[building.width + 0.36, 0.06, 0.1]} />
+          <mesh position={[0, 0, building.depth * 0.5 + 0.12]}>
+            <boxGeometry args={[building.width + 0.32, 0.055, 0.09]} />
             <meshBasicMaterial color="#38bdf8" />
           </mesh>
-          {/* Back */}
-          <mesh position={[0, 0, -building.depth * 0.5 - 0.14]}>
-            <boxGeometry args={[building.width + 0.36, 0.06, 0.1]} />
+          <mesh position={[0, 0, -building.depth * 0.5 - 0.12]}>
+            <boxGeometry args={[building.width + 0.32, 0.055, 0.09]} />
             <meshBasicMaterial color="#38bdf8" />
           </mesh>
-          {/* Left */}
-          <mesh position={[-building.width * 0.5 - 0.14, 0, 0]}>
-            <boxGeometry args={[0.1, 0.06, building.depth + 0.36]} />
+          <mesh position={[-building.width * 0.5 - 0.12, 0, 0]}>
+            <boxGeometry args={[0.09, 0.055, building.depth + 0.32]} />
             <meshBasicMaterial color="#38bdf8" />
           </mesh>
-          {/* Right */}
-          <mesh position={[building.width * 0.5 + 0.14, 0, 0]}>
-            <boxGeometry args={[0.1, 0.06, building.depth + 0.36]} />
+          <mesh position={[building.width * 0.5 + 0.12, 0, 0]}>
+            <boxGeometry args={[0.09, 0.055, building.depth + 0.32]} />
             <meshBasicMaterial color="#38bdf8" />
           </mesh>
-          {/* Direction indicator arrow pointing toward street (+Z) */}
-          <mesh position={[0, 0.04, building.depth * 0.5 + 0.42]} rotation={[Math.PI / 2, 0, 0]}>
-            <coneGeometry args={[0.22, 0.4, 4]} />
+          <mesh position={[0, 0.04, building.depth * 0.5 + 0.38]} rotation={[Math.PI / 2, 0, 0]}>
+            <coneGeometry args={[0.2, 0.38, 4]} />
             <meshBasicMaterial color="#38bdf8" />
           </mesh>
-          {/* Service / Pollution Effect Radius Ring */}
           {def.effectRadius > 0 && (
             <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
               <ringGeometry args={[def.effectRadius * 2 - 0.18, def.effectRadius * 2, 48]} />

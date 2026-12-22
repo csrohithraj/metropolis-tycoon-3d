@@ -25,6 +25,8 @@ export interface EconomyInputs {
   utilities: UtilityMetrics;
   unlockedResearch: string[];
   stage: number;
+  /** Optional freeform road-access override keyed by entity.id */
+  roadConnectedById?: Record<string, boolean>;
 }
 
 export function computeEconomyBreakdown(input: EconomyInputs): EconomyBreakdown {
@@ -42,6 +44,7 @@ export function computeEconomyBreakdown(input: EconomyInputs): EconomyBreakdown 
     utilities,
     unlockedResearch,
     stage,
+    roadConnectedById,
   } = input;
 
   const entityMap = buildEntityMap(entities);
@@ -104,7 +107,9 @@ export function computeEconomyBreakdown(input: EconomyInputs): EconomyBreakdown 
       buildingUpkeep += def.upkeep * (1 + (entity.level - 1) * 0.25);
     }
 
-    const connected = !def.requiresRoad || hasAdjacentRoad(entity.gx, entity.gz, entityMap);
+    const connected =
+      !def.requiresRoad ||
+      (roadConnectedById ? Boolean(roadConnectedById[entity.id]) : hasAdjacentRoad(entity.gx, entity.gz, entityMap));
     const roadFactor = connected ? 1.0 : 0.4;
 
     if (def.category === 'residential') {

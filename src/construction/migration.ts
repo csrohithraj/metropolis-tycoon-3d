@@ -328,8 +328,8 @@ export function createFreeformShowcaseCity(): FreeformCityBundle {
   // Eastern Rail Spine
   addRoad({ x: 21, z: -18 }, { x: 21, z: 10 }, null, 'rail_track', 1.0, 2);
 
-  // Connector stub into industrial north-east
-  addRoad({ x: 2, z: -16 }, { x: 24, z: -10 }, null, 'road_straight', 0.95, 2);
+  // Connector stub into industrial north-east (skip duplicate straight overlap with curved northern ring)
+  // addRoad({ x: 2, z: -16 }, { x: 24, z: -10 }, null, 'road_straight', 0.95, 2);
 
   const buildings: PlacedBuilding[] = [];
 
@@ -371,7 +371,7 @@ export function createFreeformShowcaseCity(): FreeformCityBundle {
   placeShowcaseBuilding(buildings, net, mapId, 'shop_small', 18.0, -1.8, { level: 1 });
   placeShowcaseBuilding(buildings, net, mapId, 'waterfront_plaza', 1.2, 12.2, { level: 1 });
   placeShowcaseBuilding(buildings, net, mapId, 'waterfront_plaza', -5.4, 14.2, { level: 1 });
-  placeShowcaseBuilding(buildings, net, mapId, 'stadium', 16.5, 9.0, { level: 1 });
+  placeShowcaseBuilding(buildings, net, mapId, 'stadium', 10.5, 13.2, { level: 1 });
 
   // North-East Industrial Logistics & Rail Terminal
   placeShowcaseBuilding(buildings, net, mapId, 'rail_station', 17.5, -6.4, { level: 1 });

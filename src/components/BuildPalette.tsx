@@ -22,6 +22,8 @@ import { BUILDINGS_BY_CATEGORY, BUILDING_CATALOG, CATEGORY_ORDER } from '../data
 import { CATEGORY_LABELS, ZONE_COST, ZONE_META } from '../data/constants';
 import { getRoadProfile } from '../data/roadProfiles';
 import { getBuildingFootprint } from '../data/buildingFootprints';
+import { findSnapPoint, validateProposedRoad } from '../construction/roadNetwork';
+import { validateBuildingFootprint } from '../construction/footprintValidation';
 import { RoadDrawMode } from '../types/construction';
 import { BuildingCategory, BuildingDefinition, ZoneType } from '../types/game';
 
@@ -58,7 +60,10 @@ function quickStat(def: BuildingDefinition): string {
   if (def.housing > 0) return `+${def.housing} pop`;
   if (def.category === 'commercial') return `+${def.jobs}j • $${def.taxIncome}`;
   if (def.category === 'industrial') return `+${def.jobs}j • $${def.taxIncome}`;
-  if (def.isRoad) return `Cap ${def.roadCapacity ?? 18}`;
+  if (def.isRoad) {
+    const p = getRoadProfile(def.id);
+    return `${p.defaultLanes}L • Cap ${p.baseCapacity}`;
+  }
   if (def.isRail) return 'Rail Line';
   if (def.transitBonus) return `Transit +${def.transitBonus}`;
   if (def.healthcareBoost) return `Health +${def.healthcareBoost}`;
@@ -92,6 +97,48 @@ export const BuildPalette: React.FC = () => {
   const unlimited = state.mode === 'sandbox' && state.sandboxOptions.unlimitedMoney;
   const opts = state.constructionOptions;
   const deg = Math.round(((state.buildingAngle * 180) / Math.PI + 360) % 360);
+
+  // Live road cost / length / warning readout while drawing a road segment
+  const liveRoadHint = (() => {
+    if (state.toolMode !== 'road_drag' || !state.selectedBuildType || !state.roadDrawStart || !state.hoveredWorldPoint) {
+      return null;
+    }
+    const snapEnd = findSnapPoint(state.hoveredWorldPoint, state.roadNetwork, {
+      startPoint: state.roadDrawStart,
+      snapToAngles: opts.snapToAngles || opts.roadDrawMode === 'angle',
+      snapToGrid: opts.snapToGrid,
+    });
+    return validateProposedRoad(
+      state.roadDrawStart,
+      snapEnd.point,
+      state.roadDrawControl,
+      state.selectedBuildType,
+      opts.roadWidthScale,
+      opts.roadLaneOverride,
+      state.roadNetwork,
+      state.mapId,
+      state.unlockedSectors,
+      state.money,
+      unlimited
+    );
+  })();
+
+  // Live building validity / slope / road access readout while hovering
+  const liveBuildingHint = (() => {
+    if (state.toolMode !== 'build' || !state.selectedBuildType || !state.hoveredWorldPoint) return null;
+    return validateBuildingFootprint(
+      state.selectedBuildType,
+      state.hoveredWorldPoint.x,
+      state.hoveredWorldPoint.z,
+      state.buildingAngle,
+      state.buildings,
+      state.roadNetwork,
+      state.mapId,
+      state.unlockedSectors,
+      state.money,
+      unlimited
+    );
+  })();
 
   const laneChoices: number[] = [];
   if (activeRoadProfile) {
@@ -170,27 +217,37 @@ export const BuildPalette: React.FC = () => {
 
       {/* Contextual helper pill */}
       {(state.toolMode === 'build' || state.toolMode === 'road_drag') && activeBuild && (
-        <div className="context-hint">
+        <div className={`context-hint ${(liveRoadHint && !liveRoadHint.valid) || (liveBuildingHint && !liveBuildingHint.valid) ? 'danger' : ''}`}>
           <span className="hint-dot" style={{ background: activeBuild.color }} />
           <strong>{activeBuild.name}</strong>
           <span className="hint-cost">
             {unlimited
               ? 'Free'
               : activeRoadProfile
-                ? `$${activeRoadProfile.costPerUnit}/u`
+                ? liveRoadHint
+                  ? `${liveRoadHint.length.toFixed(1)}u • $${liveRoadHint.cost.toLocaleString()}`
+                  : `$${activeRoadProfile.costPerUnit}/u`
                 : `$${activeBuild.cost.toLocaleString()}`}
           </span>
           <span className="hint-sep">•</span>
           <span>
             {state.toolMode === 'road_drag'
-              ? state.roadDrawStart
-                ? opts.roadDrawMode === 'curve' && !state.roadDrawControl
-                  ? 'Click curve bend point • Right-click / Esc cancel'
-                  : 'Click end point (snaps to cyan nodes & amber junctions!) • Esc cancel'
-                : opts.roadDrawMode === 'curve'
-                  ? 'Click start → bend → end to draw curved road • Right-drag orbit'
-                  : 'Click start → end to draw road (bridges water automatically!) • Right-drag orbit'
-              : `${activeFootprint ? `${activeFootprint.width}×${activeFootprint.depth} • ` : ''}Click to place • R 45° / Q-E 15° (${deg}°) • Auto-face street: ${opts.snapToRoadFrontage ? 'ON' : 'OFF'}`}
+              ? liveRoadHint && !liveRoadHint.valid
+                ? liveRoadHint.reason
+                : liveRoadHint?.warning
+                  ? liveRoadHint.warning
+                  : state.roadDrawStart
+                    ? opts.roadDrawMode === 'curve' && !state.roadDrawControl
+                      ? 'Click curve bend point • Right-click / Esc cancel'
+                      : 'Click end point (cyan node / amber T-junction snap) • Esc cancel'
+                    : opts.roadDrawMode === 'curve'
+                      ? 'Click start → bend → end to draw curved road • Right-drag orbit'
+                      : 'Click start → end to draw road (bridges water automatically!) • Right-drag orbit'
+              : liveBuildingHint && !liveBuildingHint.valid
+                ? liveBuildingHint.reason
+                : liveBuildingHint?.warning
+                  ? liveBuildingHint.warning
+                  : `${activeFootprint ? `${activeFootprint.width}×${activeFootprint.depth} • ` : ''}Click to place • R 45° / Q-E 15° (${deg}°) • Auto-face street: ${opts.snapToRoadFrontage ? 'ON' : 'OFF'}`}
           </span>
           {state.toolMode === 'build' && (
             <button
@@ -346,7 +403,13 @@ export const BuildPalette: React.FC = () => {
                       <div className="card-info">
                         <div className="card-title">{def.shortName}</div>
                         <div className="card-cost">
-                          {unlocked ? (unlimited ? 'Free' : `$${def.cost.toLocaleString()}`) : `Stage ${def.unlockStage}`}
+                          {unlocked
+                            ? unlimited
+                              ? 'Free'
+                              : def.isRoad || def.isRail
+                                ? `$${getRoadProfile(def.id).costPerUnit}/u`
+                                : `$${def.cost.toLocaleString()}`
+                            : `Stage ${def.unlockStage}`}
                         </div>
                         <div className="card-stat">{unlocked ? quickStat(def) : 'Locked'}</div>
                       </div>

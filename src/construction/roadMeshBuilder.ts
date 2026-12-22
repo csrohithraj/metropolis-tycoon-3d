@@ -9,11 +9,15 @@ export interface RoadSegmentGeometries {
   curbGeo: THREE.BufferGeometry;
   medianGeo: THREE.BufferGeometry | null;
   markingGeo: THREE.BufferGeometry | null;
+  centerYellowGeo: THREE.BufferGeometry | null;
   bridgeDeckGeo: THREE.BufferGeometry | null;
+  bridgeGuardrailGeo: THREE.BufferGeometry | null;
   lamps: THREE.Matrix4[];
   medianTrees: THREE.Matrix4[];
   bridgePiers: THREE.Matrix4[];
   crosswalkMatrices: THREE.Matrix4[];
+  stopLineMatrices: THREE.Matrix4[];
+  oneWayArrows: THREE.Matrix4[];
 }
 
 export interface JunctionGeometries {
@@ -23,25 +27,31 @@ export interface JunctionGeometries {
 }
 
 /**
- * Compute how far a road segment should pull back from an endpoint node
- * so it joins smoothly with the intersection polygon without z-fighting.
+ * Compute how far a road segment pulls back from a shared endpoint node
+ * so ribbons join cleanly with the intersection hub without z-fighting.
  */
 export function getNodeTrimDistance(node: RoadNode, network: RoadNetwork): number {
   if (node.segmentIds.length <= 1) return 0;
-  let maxHalfW = 0;
+  let maxHalfRoad = 0;
   for (const sid of node.segmentIds) {
     const seg = network.segments[sid];
     if (seg) {
-      maxHalfW = Math.max(maxHalfW, seg.totalWidth * 0.5);
+      maxHalfRoad = Math.max(maxHalfRoad, (seg.carriagewayWidth + seg.medianWidth) * 0.5);
     }
   }
   if (node.segmentIds.length === 2) {
-    // Gentle corner fillet pullback for 2-way angled bends
-    return maxHalfW * 0.55;
+    return maxHalfRoad * 0.42;
   }
-  return maxHalfW * 0.92;
+  return maxHalfRoad * 0.85;
 }
 
+/**
+ * Append a properly wound quad whose front-face normal points +Y (for horizontal ribbons)
+ * or outward from the ribbon cross-section (for vertical curbs/skirts).
+ *
+ * p0 = left-A, p1 = right-A, p2 = left-B, p3 = right-B
+ * Cross(p1 - p0, p2 - p0): right (+Z) x forward (+X) = +Y (UPWARD in Three.js RHS!)
+ */
 function appendQuad(
   positions: number[],
   normals: number[],
@@ -63,11 +73,10 @@ function appendQuad(
     p2.x, p2.y, p2.z,
     p3.x, p3.y, p3.z
   );
-  // Upward-facing normal (approx for smooth road ribbons)
   normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
   uvs.push(u0, v0, u1, v0, u0, v1, u1, v1);
-  // Double check winding so normal points +Y
-  indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+  // Upward-facing CCW winding!
+  indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
 }
 
 function makeRibbonGeometry(
@@ -91,7 +100,7 @@ function trimSamples(
   trimEnd: number
 ): { pts: Vec3[]; tans: Vec2[]; arcs: number[] } {
   const total = seg.length;
-  if (total <= 0.1 || trimStart + trimEnd >= total * 0.72) {
+  if (total <= 0.1 || trimStart + trimEnd >= total * 0.68) {
     return { pts: seg.samples, tans: seg.tangents, arcs: seg.arcLengths };
   }
   const sMin = trimStart;
@@ -139,8 +148,9 @@ function trimSamples(
 }
 
 /**
- * Generates smooth, continuous ribbon BufferGeometries for a single road segment
- * along with instanced prop matrices (streetlights, median trees, crosswalks, piers).
+ * Generates smooth, upward-wound continuous ribbon BufferGeometries for a road segment
+ * along with instanced prop matrices (streetlights, median trees, bridge piers,
+ * crosswalks, stop bars, and one-way direction chevrons).
  */
 export function buildRoadSegmentGeometries(
   seg: RoadSegment,
@@ -155,17 +165,19 @@ export function buildRoadSegmentGeometries(
 
   const halfRoad = (seg.carriagewayWidth + seg.medianWidth) * 0.5;
   const halfTotal = seg.totalWidth * 0.5;
-  const yAsph = 0.075;
-  const ySide = 0.075 + profile.curbHeight;
-  const yMark = 0.095;
-  const yMed = 0.075 + profile.curbHeight * 0.9;
+  const yAsph = 0.085;
+  const ySide = 0.085 + profile.curbHeight;
+  const yMark = 0.106;
+  const yMed = 0.085 + profile.curbHeight * 0.95;
 
   const asphP: number[] = [], asphN: number[] = [], asphU: number[] = [], asphI: number[] = [];
   const sideP: number[] = [], sideN: number[] = [], sideU: number[] = [], sideI: number[] = [];
   const curbP: number[] = [], curbN: number[] = [], curbU: number[] = [], curbI: number[] = [];
   const medP: number[] = [], medN: number[] = [], medU: number[] = [], medI: number[] = [];
   const markP: number[] = [], markN: number[] = [], markU: number[] = [], markI: number[] = [];
+  const yelP: number[] = [], yelN: number[] = [], yelU: number[] = [], yelI: number[] = [];
   const brP: number[] = [], brN: number[] = [], brU: number[] = [], brI: number[] = [];
+  const railP: number[] = [], railN: number[] = [], railU: number[] = [], railI: number[] = [];
 
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i];
@@ -175,7 +187,7 @@ export function buildRoadSegmentGeometries(
     const v0 = arcs[i] * 0.35;
     const v1 = arcs[i + 1] * 0.35;
 
-    // Asphalt carriageway
+    // Continuous asphalt carriageway / walkway / rail bed
     appendQuad(
       asphP, asphN, asphU, asphI,
       { x: a.x - na.x * halfRoad, y: a.y + yAsph, z: a.z - na.z * halfRoad },
@@ -185,7 +197,7 @@ export function buildRoadSegmentGeometries(
       0, v0, 1, v1
     );
 
-    // Left sidewalk & curb vertical face
+    // Left sidewalk & curb vertical face (faces inward toward road)
     appendQuad(
       sideP, sideN, sideU, sideI,
       { x: a.x - na.x * halfTotal, y: a.y + ySide, z: a.z - na.z * halfTotal },
@@ -201,7 +213,8 @@ export function buildRoadSegmentGeometries(
       { x: b.x - nb.x * halfRoad, y: b.y + ySide, z: b.z - nb.z * halfRoad },
       { x: b.x - nb.x * halfRoad, y: b.y + yAsph, z: b.z - nb.z * halfRoad }
     );
-    // Right sidewalk & curb vertical face
+
+    // Right sidewalk & curb vertical face (faces inward toward road)
     appendQuad(
       sideP, sideN, sideU, sideI,
       { x: a.x + na.x * halfRoad, y: a.y + ySide, z: a.z + na.z * halfRoad },
@@ -218,8 +231,8 @@ export function buildRoadSegmentGeometries(
       { x: b.x + nb.x * halfRoad, y: b.y + ySide, z: b.z + nb.z * halfRoad }
     );
 
-    // Outer sidewalk skirt to eliminate gaps on sloped hills
-    const skirtDrop = 0.35;
+    // Outer sidewalk skirts (prevent floating edges on hills)
+    const skirtDrop = 0.28;
     appendQuad(
       curbP, curbN, curbU, curbI,
       { x: a.x - na.x * halfTotal, y: a.y - skirtDrop, z: a.z - na.z * halfTotal },
@@ -235,7 +248,7 @@ export function buildRoadSegmentGeometries(
       { x: b.x + nb.x * halfTotal, y: b.y - skirtDrop, z: b.z + nb.z * halfTotal }
     );
 
-    // Raised median strip for avenues, boulevards, and highways
+    // Subtle raised median strip for avenues, boulevards, highways
     if (seg.medianWidth > 0.08) {
       const hm = seg.medianWidth * 0.5;
       appendQuad(
@@ -247,29 +260,77 @@ export function buildRoadSegmentGeometries(
       );
     }
 
-    // Bridge concrete under-deck slab
+    // Bridge concrete under-deck slab + side guardrails / parapets
     if (seg.isBridge) {
+      const bHalf = halfTotal + 0.14;
       appendQuad(
         brP, brN, brU, brI,
-        { x: a.x - na.x * (halfTotal + 0.14), y: a.y - 0.12, z: a.z - na.z * (halfTotal + 0.14) },
-        { x: a.x + na.x * (halfTotal + 0.14), y: a.y - 0.12, z: a.z + na.z * (halfTotal + 0.14) },
-        { x: b.x - nb.x * (halfTotal + 0.14), y: b.y - 0.12, z: b.z - nb.z * (halfTotal + 0.14) },
-        { x: b.x + nb.x * (halfTotal + 0.14), y: b.y - 0.12, z: b.z + nb.z * (halfTotal + 0.14) }
+        { x: a.x - na.x * bHalf, y: a.y - 0.1, z: a.z - na.z * bHalf },
+        { x: a.x + na.x * bHalf, y: a.y - 0.1, z: a.z + na.z * bHalf },
+        { x: b.x - nb.x * bHalf, y: b.y - 0.1, z: b.z - nb.z * bHalf },
+        { x: b.x + nb.x * bHalf, y: b.y - 0.1, z: b.z + nb.z * bHalf }
       );
+      const railH = ySide + 0.34;
+      const rw = 0.12;
+      for (const side of [-1, 1]) {
+        const inner = halfTotal;
+        const outer = halfTotal + rw;
+        const off1 = side === -1 ? -outer : inner;
+        const off2 = side === -1 ? -inner : outer;
+        appendQuad(
+          railP, railN, railU, railI,
+          { x: a.x + na.x * off1, y: a.y + railH, z: a.z + na.z * off1 },
+          { x: a.x + na.x * off2, y: a.y + railH, z: a.z + na.z * off2 },
+          { x: b.x + nb.x * off1, y: b.y + railH, z: b.z + nb.z * off1 },
+          { x: b.x + nb.x * off2, y: b.y + railH, z: b.z + nb.z * off2 }
+        );
+        // Inner vertical wall
+        const inOff = side * inner;
+        if (side === -1) {
+          appendQuad(
+            railP, railN, railU, railI,
+            { x: a.x + na.x * inOff, y: a.y + railH, z: a.z + na.z * inOff },
+            { x: a.x + na.x * inOff, y: a.y + ySide, z: a.z + na.z * inOff },
+            { x: b.x + nb.x * inOff, y: b.y + railH, z: b.z + nb.z * inOff },
+            { x: b.x + nb.x * inOff, y: b.y + ySide, z: b.z + nb.z * inOff }
+          );
+        } else {
+          appendQuad(
+            railP, railN, railU, railI,
+            { x: a.x + na.x * inOff, y: a.y + ySide, z: a.z + na.z * inOff },
+            { x: a.x + na.x * inOff, y: a.y + railH, z: a.z + na.z * inOff },
+            { x: b.x + nb.x * inOff, y: b.y + ySide, z: b.z + nb.z * inOff },
+            { x: b.x + nb.x * inOff, y: b.y + railH, z: b.z + nb.z * inOff }
+          );
+        }
+      }
     }
 
-    // Center & multi-lane dashed markings
-    if (!profile.isPedestrian) {
+    // Center & multi-lane markings + crisp white shoulder edge stripes
+    if (!profile.isPedestrian && seg.type !== 'rail_track') {
       const segArcMid = (arcs[i] + arcs[i + 1]) * 0.5;
-      const isDashOn = Math.floor(segArcMid / 1.15) % 2 === 0;
+      const isDashOn = Math.floor(segArcMid / 1.25) % 2 === 0;
       const markHalfW = 0.036;
 
-      // Centerline (solid double or dashed yellow for 2-lane without median)
+      // Subtle white edge lines near both curbs
+      const edgeOff = halfRoad - 0.09;
+      for (const side of [-1, 1]) {
+        const eo = side * edgeOff;
+        appendQuad(
+          markP, markN, markU, markI,
+          { x: a.x + na.x * (eo - 0.022), y: a.y + yMark, z: a.z + na.z * (eo - 0.022) },
+          { x: a.x + na.x * (eo + 0.022), y: a.y + yMark, z: a.z + na.z * (eo + 0.022) },
+          { x: b.x + nb.x * (eo - 0.022), y: b.y + yMark, z: b.z + nb.z * (eo - 0.022) },
+          { x: b.x + nb.x * (eo + 0.022), y: b.y + yMark, z: b.z + nb.z * (eo + 0.022) }
+        );
+      }
+
+      // Centerline (double yellow or dashed yellow for 2-lane without median)
       if (seg.medianWidth <= 0.08 && !profile.isOneWay && seg.laneCount >= 2) {
         if (profile.hasCenterDoubleYellow) {
-          for (const offset of [-0.065, 0.065]) {
+          for (const offset of [-0.068, 0.068]) {
             appendQuad(
-              markP, markN, markU, markI,
+              yelP, yelN, yelU, yelI,
               { x: a.x + na.x * (offset - markHalfW), y: a.y + yMark, z: a.z + na.z * (offset - markHalfW) },
               { x: a.x + na.x * (offset + markHalfW), y: a.y + yMark, z: a.z + na.z * (offset + markHalfW) },
               { x: b.x + nb.x * (offset - markHalfW), y: b.y + yMark, z: b.z + nb.z * (offset - markHalfW) },
@@ -278,7 +339,7 @@ export function buildRoadSegmentGeometries(
           }
         } else if (isDashOn) {
           appendQuad(
-            markP, markN, markU, markI,
+            yelP, yelN, yelU, yelI,
             { x: a.x - na.x * markHalfW, y: a.y + yMark, z: a.z - na.z * markHalfW },
             { x: a.x + na.x * markHalfW, y: a.y + yMark, z: a.z + na.z * markHalfW },
             { x: b.x - nb.x * markHalfW, y: b.y + yMark, z: b.z - nb.z * markHalfW },
@@ -289,12 +350,9 @@ export function buildRoadSegmentGeometries(
 
       // Dashed white lane dividers for 4+ lanes (or one-way 2+ lanes)
       if (isDashOn && seg.laneCount >= 2) {
-        const lanesPerSide = Math.floor(seg.laneCount / 2);
-        const sideCarriage = seg.carriagewayWidth * 0.5;
-        for (const side of [-1, 1]) {
-          if (lanesPerSide < 2) continue;
-          for (let l = 1; l < lanesPerSide; l++) {
-            const off = side * (seg.medianWidth * 0.5 + (sideCarriage * l) / lanesPerSide);
+        if (profile.isOneWay && seg.laneCount >= 2) {
+          for (let l = 1; l < seg.laneCount; l++) {
+            const off = -seg.carriagewayWidth * 0.5 + (seg.carriagewayWidth * l) / seg.laneCount;
             appendQuad(
               markP, markN, markU, markI,
               { x: a.x + na.x * (off - 0.028), y: a.y + yMark, z: a.z + na.z * (off - 0.028) },
@@ -303,16 +361,54 @@ export function buildRoadSegmentGeometries(
               { x: b.x + nb.x * (off + 0.028), y: b.y + yMark, z: b.z + nb.z * (off + 0.028) }
             );
           }
+        } else {
+          const lanesPerSide = Math.floor(seg.laneCount / 2);
+          const sideCarriage = seg.carriagewayWidth * 0.5;
+          if (lanesPerSide >= 2) {
+            for (const side of [-1, 1]) {
+              for (let l = 1; l < lanesPerSide; l++) {
+                const off = side * (seg.medianWidth * 0.5 + (sideCarriage * l) / lanesPerSide);
+                appendQuad(
+                  markP, markN, markU, markI,
+                  { x: a.x + na.x * (off - 0.028), y: a.y + yMark, z: a.z + na.z * (off - 0.028) },
+                  { x: a.x + na.x * (off + 0.028), y: a.y + yMark, z: a.z + na.z * (off + 0.028) },
+                  { x: b.x + nb.x * (off - 0.028), y: b.y + yMark, z: b.z + nb.z * (off - 0.028) },
+                  { x: b.x + nb.x * (off + 0.028), y: b.y + yMark, z: b.z + nb.z * (off + 0.028) }
+                );
+              }
+            }
+          }
         }
       }
     }
   }
 
-  // Place instanced streetlights, median trees, bridge piers, and crosswalks along curve
+  // Twin steel rails along rail tracks
+  if (seg.type === 'rail_track') {
+    for (const rOff of [-0.3, 0.3]) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const na = perpRight(tans[i]);
+        const nb = perpRight(tans[i + 1]);
+        appendQuad(
+          markP, markN, markU, markI,
+          { x: a.x + na.x * (rOff - 0.04), y: a.y + yMark + 0.02, z: a.z + na.z * (rOff - 0.04) },
+          { x: a.x + na.x * (rOff + 0.04), y: a.y + yMark + 0.02, z: a.z + na.z * (rOff + 0.04) },
+          { x: b.x + nb.x * (rOff - 0.04), y: b.y + yMark + 0.02, z: b.z + nb.z * (rOff - 0.04) },
+          { x: b.x + nb.x * (rOff + 0.04), y: b.y + yMark + 0.02, z: b.z + nb.z * (rOff + 0.04) }
+        );
+      }
+    }
+  }
+
+  // Instanced props along curve
   const lamps: THREE.Matrix4[] = [];
   const medianTrees: THREE.Matrix4[] = [];
   const bridgePiers: THREE.Matrix4[] = [];
   const crosswalkMatrices: THREE.Matrix4[] = [];
+  const stopLineMatrices: THREE.Matrix4[] = [];
+  const oneWayArrows: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
 
   const walkAlong = (
@@ -323,7 +419,7 @@ export function buildRoadSegmentGeometries(
     let idx = 0;
     const startArc = arcs[0];
     const endArc = arcs[arcs.length - 1];
-    while (nextDist < endArc - startArc - 1.2) {
+    while (nextDist < endArc - startArc - 1.0) {
       const target = startArc + nextDist;
       let s = 0;
       while (s < arcs.length - 2 && arcs[s + 1] < target) s++;
@@ -357,7 +453,7 @@ export function buildRoadSegmentGeometries(
   }
 
   if (profile.hasMedianTrees && seg.medianWidth > 0.25) {
-    walkAlong(5.4, (pt) => {
+    walkAlong(6.0, (pt) => {
       dummy.position.set(pt.x, pt.y + yMed, pt.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -366,33 +462,54 @@ export function buildRoadSegmentGeometries(
     });
   }
 
+  if (profile.isOneWay) {
+    walkAlong(5.2, (pt, tan) => {
+      dummy.position.set(pt.x, pt.y + yMark + 0.015, pt.z);
+      dummy.rotation.set(-Math.PI / 2, 0, -Math.atan2(tan.x, tan.z) + Math.PI / 2);
+      dummy.scale.set(0.32, 0.55, 1);
+      dummy.updateMatrix();
+      oneWayArrows.push(dummy.matrix.clone());
+    });
+  }
+
   if (seg.isBridge) {
     walkAlong(7.0, (pt, tan) => {
       dummy.position.set(pt.x, pt.y - 1.35, pt.z);
       dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
-      dummy.scale.set(Math.max(0.7, seg.totalWidth * 0.32), 1, 1);
+      dummy.scale.set(Math.max(0.7, seg.totalWidth * 0.34), 1, 1);
       dummy.updateMatrix();
       bridgePiers.push(dummy.matrix.clone());
     });
   }
 
-  // Crosswalk bars right outside intersections
-  if (!profile.isPedestrian && pts.length >= 2) {
-    const addCrosswalk = (pt: Vec3, tan: Vec2) => {
+  // Crosswalks & stop lines right outside intersections
+  if (!profile.isPedestrian && seg.type !== 'rail_track' && pts.length >= 2) {
+    const addCrosswalk = (pt: Vec3, tan: Vec2, dirSign: 1 | -1) => {
       const n = perpRight(tan);
       const stripeCount = Math.max(4, Math.floor(halfRoad * 3.8));
       for (let k = 0; k < stripeCount; k++) {
         const frac = stripeCount > 1 ? k / (stripeCount - 1) - 0.5 : 0;
-        const off = frac * (halfRoad * 1.65);
+        const off = frac * (halfRoad * 1.68);
         dummy.position.set(pt.x + n.x * off, pt.y + yMark + 0.006, pt.z + n.z * off);
         dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
         dummy.scale.set(0.14, 0.015, 0.52);
         dummy.updateMatrix();
         crosswalkMatrices.push(dummy.matrix.clone());
       }
+      // Stop bar slightly behind crosswalk
+      const stopDist = 0.55 * dirSign;
+      dummy.position.set(
+        pt.x + tan.x * stopDist + n.x * (halfRoad * 0.45 * dirSign),
+        pt.y + yMark + 0.007,
+        pt.z + tan.z * stopDist + n.z * (halfRoad * 0.45 * dirSign)
+      );
+      dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
+      dummy.scale.set(halfRoad * 0.86, 0.015, 0.14);
+      dummy.updateMatrix();
+      stopLineMatrices.push(dummy.matrix.clone());
     };
-    if (nodeA && nodeA.segmentIds.length >= 3) addCrosswalk(pts[0], tans[0]);
-    if (nodeB && nodeB.segmentIds.length >= 3) addCrosswalk(pts[pts.length - 1], tans[pts.length - 1]);
+    if (nodeA && nodeA.segmentIds.length >= 3) addCrosswalk(pts[0], tans[0], 1);
+    if (nodeB && nodeB.segmentIds.length >= 3) addCrosswalk(pts[pts.length - 1], tans[pts.length - 1], -1);
   }
 
   return {
@@ -401,17 +518,21 @@ export function buildRoadSegmentGeometries(
     curbGeo: makeRibbonGeometry(curbP, curbN, curbU, curbI),
     medianGeo: medP.length > 0 ? makeRibbonGeometry(medP, medN, medU, medI) : null,
     markingGeo: markP.length > 0 ? makeRibbonGeometry(markP, markN, markU, markI) : null,
+    centerYellowGeo: yelP.length > 0 ? makeRibbonGeometry(yelP, yelN, yelU, yelI) : null,
     bridgeDeckGeo: brP.length > 0 ? makeRibbonGeometry(brP, brN, brU, brI) : null,
+    bridgeGuardrailGeo: railP.length > 0 ? makeRibbonGeometry(railP, railN, railU, railI) : null,
     lamps,
     medianTrees,
     bridgePiers,
     crosswalkMatrices,
+    stopLineMatrices,
+    oneWayArrows,
   };
 }
 
 /**
- * Generates smooth circular/polygonal intersection hub geometry at every road node
- * joining 2+ segments, plus traffic signal positions for major intersections.
+ * Generates flush, tightly proportioned circular/polygonal intersection hub geometry
+ * matching the connected road half-widths cleanly without giant oversized discs.
  */
 export function buildJunctionGeometries(
   node: RoadNode,
@@ -433,18 +554,20 @@ export function buildJunctionGeometries(
     maxCurb = Math.max(maxCurb, p.curbHeight);
   }
 
-  // Smooth rounded sidewalk + asphalt polygon matching max road width
-  const sideR = maxTotalHalf * (node.segmentIds.length === 2 ? 0.92 : 1.06);
-  const asphR = maxHalfRoad * (node.segmentIds.length === 2 ? 0.96 : 1.04);
+  const isBendOnly = node.segmentIds.length === 2;
+  const sideR = isBendOnly ? maxTotalHalf * 0.99 : maxTotalHalf * 1.04;
+  const asphR = isBendOnly ? maxHalfRoad * 0.99 : maxHalfRoad * 1.02;
 
-  const sidewalkGeo = new THREE.CylinderGeometry(sideR, sideR, 0.14 + maxCurb, 18);
-  sidewalkGeo.translate(node.x, node.y + (0.075 + maxCurb) * 0.5 - 0.02, node.z);
+  const yAsph = 0.085;
+  const ySide = 0.085 + maxCurb;
 
-  const asphaltGeo = new THREE.CylinderGeometry(asphR, asphR, 0.08, 18);
-  asphaltGeo.translate(node.x, node.y + 0.04, node.z);
+  const sidewalkGeo = new THREE.CylinderGeometry(sideR, sideR, ySide + 0.04, 24);
+  sidewalkGeo.translate(node.x, node.y + (ySide - 0.04) * 0.5, node.z);
+
+  const asphaltGeo = new THREE.CylinderGeometry(asphR, asphR, yAsph + 0.04, 24);
+  asphaltGeo.translate(node.x, node.y + (yAsph + 0.042) * 0.5 - 0.02, node.z);
 
   if (node.hasTrafficSignal) {
-    // Place 2 opposing signal masts neatly on the sidewalk rim
     for (let i = 0; i < Math.min(2, node.segmentIds.length); i++) {
       const seg = network.segments[node.segmentIds[i]];
       if (!seg) continue;
@@ -452,9 +575,9 @@ export function buildJunctionGeometries(
       const rawTan = isA ? seg.tangents[0] : seg.tangents[seg.tangents.length - 1];
       const tan = isA ? rawTan : { x: -rawTan.x, z: -rawTan.z };
       const n = perpRight(tan);
-      const r = sideR * 0.86;
+      const r = sideR * 0.9;
       signalPositions.push({
-        pos: { x: node.x + n.x * r, y: node.y + 0.075 + maxCurb, z: node.z + n.z * r },
+        pos: { x: node.x + n.x * r, y: node.y + ySide, z: node.z + n.z * r },
         rotY: Math.atan2(tan.x, tan.z),
       });
     }

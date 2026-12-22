@@ -89,8 +89,24 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
   const segList = Object.values(roadNetwork.segments).filter((s) => s.type !== 'rail_track');
   const railList = Object.values(roadNetwork.segments).filter((s) => s.type === 'rail_track');
 
-  // Synthesize representative road tiles solely for legacy helper compatibility (e.g. cell adjacency),
-  // then override road metrics & congestion with exact spline-length calculations below.
+  // Build exact freeform road-access map so population, happiness, and taxes
+  // NEVER falsely penalize buildings connected to spline roads!
+  const roadConnectedById: Record<string, boolean> = {};
+  let roadReq = 0;
+  let roadConn = 0;
+  for (const b of buildings) {
+    const def = BUILDING_CATALOG[b.type];
+    const hasRoad =
+      Boolean(b.connectedRoadId && roadNetwork.segments[b.connectedRoadId]) ||
+      Boolean(findNearestRoadForBuilding(b.x, b.z, roadNetwork));
+    roadConnectedById[b.id] = hasRoad;
+    if (def?.requiresRoad) {
+      roadReq += 1;
+      if (hasRoad) roadConn += 1;
+    }
+  }
+  const roadConnectedRatio = roadReq > 0 ? Math.round((roadConn / roadReq) * 100) : 100;
+
   const baseMetrics = calculateCityMetrics({
     entities: syntheticBuildings,
     districts,
@@ -103,9 +119,10 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
     weather,
     unlockedResearch,
     advancePopulation,
+    roadConnectedById,
   });
 
-  // Compute exact road upkeep, length-equivalent tile count, and per-segment congestion
+  // Compute exact road upkeep, length-equivalent tile count, and demand-driven per-segment congestion
   let totalLength = 0;
   let totalRoadUpkeep = 0;
   let weightedFlowSum = 0;
@@ -115,7 +132,7 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
 
   const transportBudgetMult = 0.65 + (budgets.transport / 100) * 0.35;
   const transitRelief = Math.min(0.45, baseMetrics.traffic.transitCoverage / 180);
-  const baseTrafficLoad = Math.max(0.2, (baseMetrics.population + baseMetrics.jobs * 0.7) * 0.11);
+  const cityTripFactor = Math.max(0.15, (baseMetrics.population + baseMetrics.jobs * 0.75) / Math.max(1, segList.length * 14));
 
   for (const seg of segList) {
     const profile = getRoadProfile(seg.type);
@@ -123,12 +140,15 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
     totalRoadUpkeep += seg.length * profile.upkeepPerUnit * (seg.isBridge ? 1.35 : 1.0);
     roadValue += Math.round(seg.length * profile.costPerUnit);
 
-    // Count nearby buildings contributing traffic onto this street segment
-    let localBuildings = 0;
+    // Sum actual trip generation from buildings served by this street segment
+    let segTripWeight = 0;
     for (const b of buildings) {
-      if (b.connectedRoadId === seg.id) localBuildings += 1;
+      if (b.connectedRoadId !== seg.id) continue;
+      const bDef = BUILDING_CATALOG[b.type];
+      const lvl = 1 + (b.level - 1) * 0.45;
+      segTripWeight += (bDef.housing * 0.16 + bDef.jobs * 0.22) * lvl;
     }
-    const segLoad = baseTrafficLoad * 0.08 + localBuildings * 2.1;
+    const segLoad = cityTripFactor * 1.4 + segTripWeight;
     const capacity = Math.max(
       8,
       profile.baseCapacity * (seg.laneCount / Math.max(1, profile.defaultLanes)) * seg.widthScale * transportBudgetMult
@@ -144,20 +164,6 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
     totalRoadUpkeep += rseg.length * profile.upkeepPerUnit;
     roadValue += Math.round(rseg.length * profile.costPerUnit);
   }
-
-  // Exact road connectivity ratio from building footprints
-  let roadReq = 0;
-  let roadConn = 0;
-  for (const b of buildings) {
-    const def = BUILDING_CATALOG[b.type];
-    if (!def?.requiresRoad) continue;
-    roadReq += 1;
-    const hasRoad =
-      Boolean(b.connectedRoadId && roadNetwork.segments[b.connectedRoadId]) ||
-      Boolean(findNearestRoadForBuilding(b.x, b.z, roadNetwork));
-    if (hasRoad) roadConn += 1;
-  }
-  const roadConnectedRatio = roadReq > 0 ? Math.round((roadConn / roadReq) * 100) : 100;
 
   const roadMaint = Math.round(totalRoadUpkeep * (budgets.transport / 100));
   const roadDiff = roadMaint - baseMetrics.economy.roadMaintenance;

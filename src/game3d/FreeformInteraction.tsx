@@ -192,19 +192,30 @@ export const FreeformInteraction: React.FC<FreeformInteractionProps> = ({
         />
       )}
 
-      {/* Locked Expansion Sector Overlays */}
-      {lockedSectors.map((sec) => (
-        <mesh key={sec.idx} position={[sec.cx, 0.55, sec.cz]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[sec.size - 0.2, sec.size - 0.2]} />
-          <meshBasicMaterial
-            color="#0f172a"
-            transparent
-            opacity={0.28}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
-        </mesh>
-      ))}
+      {/* Subtle Locked Sector Boundary Frames (no opaque dark slabs blocking landscape!) */}
+      {lockedSectors.map((sec) => {
+        const hs = sec.size * 0.5 - 0.15;
+        return (
+          <group key={sec.idx} position={[sec.cx, 0.22, sec.cz]}>
+            <mesh position={[0, 0, -hs]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[sec.size - 0.3, 0.18]} />
+              <meshBasicMaterial color="#fbbf24" transparent opacity={0.32} side={THREE.DoubleSide} depthWrite={false} />
+            </mesh>
+            <mesh position={[0, 0, hs]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[sec.size - 0.3, 0.18]} />
+              <meshBasicMaterial color="#fbbf24" transparent opacity={0.32} side={THREE.DoubleSide} depthWrite={false} />
+            </mesh>
+            <mesh position={[-hs, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[0.18, sec.size - 0.3]} />
+              <meshBasicMaterial color="#fbbf24" transparent opacity={0.32} side={THREE.DoubleSide} depthWrite={false} />
+            </mesh>
+            <mesh position={[hs, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[0.18, sec.size - 0.3]} />
+              <meshBasicMaterial color="#fbbf24" transparent opacity={0.32} side={THREE.DoubleSide} depthWrite={false} />
+            </mesh>
+          </group>
+        );
+      })}
 
       {/* Continuous XZ Raycast Ground Plane for Freeform Construction */}
       <mesh

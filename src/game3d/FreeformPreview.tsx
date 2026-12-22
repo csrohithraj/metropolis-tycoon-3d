@@ -52,7 +52,7 @@ function buildPreviewRibbon(
     );
     if (i < samples.length - 1) {
       const b = i * 2;
-      idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
     }
   }
   const geo = new THREE.BufferGeometry();

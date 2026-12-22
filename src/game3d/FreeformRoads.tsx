@@ -49,10 +49,10 @@ const BuiltSegmentMeshes: React.FC<{
         <meshStandardMaterial
           color={baseAsphalt}
           map={overlayMode === 'traffic' || selected || profile.isPedestrian ? undefined : asphaltMap}
-          roughness={isRail ? 0.92 : profile.isPedestrian ? 0.85 : 0.88}
-          metalness={isRail ? 0.18 : 0.05}
+          roughness={isRail ? 0.92 : profile.isPedestrian ? 0.86 : 0.88}
+          metalness={isRail ? 0.18 : 0.04}
           emissive={selected ? '#0ea5e9' : '#000000'}
-          emissiveIntensity={selected ? 0.42 : 0}
+          emissiveIntensity={selected ? 0.35 : 0}
         />
       </mesh>
 
@@ -67,35 +67,42 @@ const BuiltSegmentMeshes: React.FC<{
 
       {/* Curb faces & outer terrain-hugging skirts */}
       <mesh geometry={geo.curbGeo} receiveShadow>
-        <meshStandardMaterial color={selected ? '#7dd3fc' : '#8b95a5'} roughness={0.9} />
+        <meshStandardMaterial color={selected ? '#7dd3fc' : '#8590a0'} roughness={0.9} />
       </mesh>
 
       {/* Raised Median (green boulevard strip or highway concrete barrier) */}
       {geo.medianGeo && (
         <mesh geometry={geo.medianGeo} receiveShadow>
           <meshStandardMaterial
-            color={profile.hasMedianBarrier ? '#94a3b8' : '#4d7c4f'}
+            color={profile.hasMedianBarrier ? '#94a3b8' : '#4f7f50'}
             roughness={profile.hasMedianBarrier ? 0.85 : 0.95}
           />
         </mesh>
       )}
 
-      {/* Dashed Lane & Center Double-Yellow Markings */}
+      {/* White dashed lanes, shoulders, and rails */}
       {geo.markingGeo && (
         <mesh geometry={geo.markingGeo}>
-          <meshStandardMaterial
-            color={profile.hasCenterDoubleYellow && seg.medianWidth <= 0.08 ? '#facc15' : '#f1f5f9'}
-            roughness={0.62}
-            emissive={profile.hasCenterDoubleYellow && seg.medianWidth <= 0.08 ? '#713f12' : '#000000'}
-            emissiveIntensity={0.08}
-          />
+          <meshStandardMaterial color="#f1f5f9" roughness={0.58} metalness={isRail ? 0.72 : 0.0} />
         </mesh>
       )}
 
-      {/* Bridge Under-Deck Slab */}
+      {/* Double/Dashed yellow centerlines */}
+      {geo.centerYellowGeo && (
+        <mesh geometry={geo.centerYellowGeo}>
+          <meshStandardMaterial color="#facc15" roughness={0.58} />
+        </mesh>
+      )}
+
+      {/* Bridge Under-Deck Slab & Side Guardrails */}
       {geo.bridgeDeckGeo && (
         <mesh geometry={geo.bridgeDeckGeo} castShadow receiveShadow>
           <meshStandardMaterial color="#64748b" roughness={0.88} />
+        </mesh>
+      )}
+      {geo.bridgeGuardrailGeo && (
+        <mesh geometry={geo.bridgeGuardrailGeo} castShadow receiveShadow>
+          <meshStandardMaterial color="#cbd5e1" roughness={0.82} />
         </mesh>
       )}
     </group>
@@ -143,7 +150,6 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
 }) => {
   const textures = useMemo(() => getSharedTextures(), []);
 
-  // Build all segment & junction BufferGeometries and dispose cleanly when network changes
   const built = useMemo(() => {
     const segEntries: Array<{ seg: RoadSegment; geo: RoadSegmentGeometries }> = [];
     const juncEntries: Array<{ id: string; geo: JunctionGeometries }> = [];
@@ -154,6 +160,8 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
     const allTreeCrowns: THREE.Matrix4[] = [];
     const allPiers: THREE.Matrix4[] = [];
     const allCrosswalks: THREE.Matrix4[] = [];
+    const allStopLines: THREE.Matrix4[] = [];
+    const allOneWayArrows: THREE.Matrix4[] = [];
     const allSignals: Array<{ pos: Vec3; rotY: number }> = [];
 
     const poleOffset = new THREE.Matrix4().makeTranslation(0, 0.72, 0);
@@ -175,6 +183,8 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       }
       allPiers.push(...geo.bridgePiers);
       allCrosswalks.push(...geo.crosswalkMatrices);
+      allStopLines.push(...geo.stopLineMatrices);
+      allOneWayArrows.push(...geo.oneWayArrows);
     }
 
     for (const node of Object.values(network.nodes)) {
@@ -194,6 +204,8 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       allTreeCrowns,
       allPiers,
       allCrosswalks,
+      allStopLines,
+      allOneWayArrows,
       allSignals,
     };
   }, [network]);
@@ -206,7 +218,9 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
         geo.curbGeo.dispose();
         geo.medianGeo?.dispose();
         geo.markingGeo?.dispose();
+        geo.centerYellowGeo?.dispose();
         geo.bridgeDeckGeo?.dispose();
+        geo.bridgeGuardrailGeo?.dispose();
       }
       for (const { geo } of built.juncEntries) {
         geo.asphaltGeo.dispose();
@@ -215,14 +229,21 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
     };
   }, [built]);
 
-  // Shared instanced prop geometries & materials (single draw call per prop class!)
   const shared = useMemo(() => {
     const poleGeo = new THREE.CylinderGeometry(0.032, 0.044, 1.44, 6);
     const bulbGeo = new THREE.SphereGeometry(0.075, 7, 7);
     const trunkGeo = new THREE.CylinderGeometry(0.055, 0.08, 0.56, 6);
     const crownGeo = new THREE.IcosahedronGeometry(0.32, 0);
     const pierGeo = new THREE.BoxGeometry(0.55, 2.7, 0.48);
-    const crosswalkGeo = new THREE.BoxGeometry(1, 1, 1);
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+    const arrowShape = new THREE.Shape();
+    arrowShape.moveTo(0, 0.5);
+    arrowShape.lineTo(-0.42, -0.35);
+    arrowShape.lineTo(0, -0.14);
+    arrowShape.lineTo(0.42, -0.35);
+    arrowShape.closePath();
+    const arrowGeo = new THREE.ShapeGeometry(arrowShape);
 
     const poleMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.65, roughness: 0.4 });
     const bulbMat = new THREE.MeshStandardMaterial({
@@ -232,11 +253,27 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       roughness: 0.25,
     });
     const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.92 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: '#2f7a4b', roughness: 0.88 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: '#3b7d4c', roughness: 0.88 });
     const pierMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
-    const crosswalkMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.7 });
+    const whiteMarkMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65 });
+    const arrowMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', side: THREE.DoubleSide });
 
-    return { poleGeo, bulbGeo, trunkGeo, crownGeo, pierGeo, crosswalkGeo, poleMat, bulbMat, trunkMat, crownMat, pierMat, crosswalkMat };
+    return {
+      poleGeo,
+      bulbGeo,
+      trunkGeo,
+      crownGeo,
+      pierGeo,
+      boxGeo,
+      arrowGeo,
+      poleMat,
+      bulbMat,
+      trunkMat,
+      crownMat,
+      pierMat,
+      whiteMarkMat,
+      arrowMat,
+    };
   }, []);
 
   useEffect(() => {
@@ -246,13 +283,15 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       shared.trunkGeo.dispose();
       shared.crownGeo.dispose();
       shared.pierGeo.dispose();
-      shared.crosswalkGeo.dispose();
+      shared.boxGeo.dispose();
+      shared.arrowGeo.dispose();
       shared.poleMat.dispose();
       shared.bulbMat.dispose();
       shared.trunkMat.dispose();
       shared.crownMat.dispose();
       shared.pierMat.dispose();
-      shared.crosswalkMat.dispose();
+      shared.whiteMarkMat.dispose();
+      shared.arrowMat.dispose();
     };
   }, [shared]);
 
@@ -262,7 +301,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
 
   return (
     <group>
-      {/* Continuous Spline Road Segments */}
+      {/* Continuous Upward-Facing Spline Road Segments */}
       {built.segEntries.map(({ seg, geo }) => (
         <BuiltSegmentMeshes
           key={seg.id}
@@ -275,7 +314,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
         />
       ))}
 
-      {/* Smooth Circular/Polygonal Junction Hubs */}
+      {/* Smooth Flush Junction Hubs */}
       {built.juncEntries.map(({ id, geo }) => (
         <group key={id}>
           <mesh geometry={geo.sidewalkGeo} receiveShadow>
@@ -283,7 +322,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
           </mesh>
           <mesh geometry={geo.asphaltGeo} receiveShadow>
             <meshStandardMaterial
-              color={overlayMode === 'traffic' ? '#22c55e' : '#2d3542'}
+              color={overlayMode === 'traffic' ? '#22c55e' : '#313946'}
               map={overlayMode === 'traffic' ? undefined : textures.asphalt}
               roughness={0.88}
             />
@@ -291,13 +330,15 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
         </group>
       ))}
 
-      {/* Instanced Streetlights, Median Trees, Bridge Piers & Crosswalks */}
+      {/* Instanced Streetlights, Median Trees, Bridge Piers, Crosswalks, Stop Lines & One-Way Arrows */}
       <InstancedMatrixMesh matrices={built.allLampPoles} geometry={shared.poleGeo} material={shared.poleMat} castShadow />
       <InstancedMatrixMesh matrices={built.allLampBulbs} geometry={shared.bulbGeo} material={shared.bulbMat} />
       <InstancedMatrixMesh matrices={built.allTreeTrunks} geometry={shared.trunkGeo} material={shared.trunkMat} castShadow />
       <InstancedMatrixMesh matrices={built.allTreeCrowns} geometry={shared.crownGeo} material={shared.crownMat} castShadow />
       <InstancedMatrixMesh matrices={built.allPiers} geometry={shared.pierGeo} material={shared.pierMat} castShadow receiveShadow />
-      <InstancedMatrixMesh matrices={built.allCrosswalks} geometry={shared.crosswalkGeo} material={shared.crosswalkMat} />
+      <InstancedMatrixMesh matrices={built.allCrosswalks} geometry={shared.boxGeo} material={shared.whiteMarkMat} />
+      <InstancedMatrixMesh matrices={built.allStopLines} geometry={shared.boxGeo} material={shared.whiteMarkMat} />
+      <InstancedMatrixMesh matrices={built.allOneWayArrows} geometry={shared.arrowGeo} material={shared.arrowMat} />
 
       {/* Signalized Intersection Masts */}
       {built.allSignals.map((sig, i) => (
