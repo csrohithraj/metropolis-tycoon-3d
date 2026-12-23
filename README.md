@@ -8,7 +8,7 @@ Metropolis Tycoon 3D is a browser-based, single-player city-building game. Its a
 - Live terrain sculpting, including raise, lower, smooth, flatten, and level brushes, with undo and redo.
 - Freeform roads ranging from local streets to avenues, boulevards, and highways, with lane-count controls, one-way streets, curve controls, snapping, and bridge-capable segments.
 - One-way highway on-ramps and off-ramps that connect to existing highway segments and participate in the shared road graph.
-- Water crossings receive bridge decks and supports. The road elevation control also builds graded raised spans with piers or subsurface tunnel paths with portal frames; slope checks apply to the resulting path, and elevated/tunnel construction affects cost and upkeep.
+- Water crossings receive bridge decks and supports. The road elevation control also builds graded raised spans with piers or subsurface tunnel paths with portal frames; slope checks apply to the resulting path, and elevated/tunnel construction affects cost and upkeep. Use **View underground** to inspect tunnel routes and moving tunnel traffic without terrain or surface scenery obscuring them; tunnel colors distinguish depth bands. Construction input is paused in this inspection view; return to the surface to resume building.
 - Individual, rotatable building placement with footprint validation, plus road-aligned plots and growable zoning.
 - City management systems for population, demand, taxes, utilities, budgets, services, research, progression, scenarios, missions, loans, and district policies.
 - Water, environmental simulation, day/night, seasons, weather effects, and animated traffic and citizens. Connected homes and workplaces drive graph-routed vehicle agents; their live road occupancy feeds congestion and flow metrics.
@@ -114,7 +114,7 @@ src/
 - No automated regression suite is configured; the standard type check and builds are the available project checks.
 - Traffic agents currently use deterministic home-to-work routes on the road graph. Lane changing, traffic queues, signal control, and turn-priority behavior are not simulated; the visible signal masts do not control vehicles.
 - Highway ramps connect to existing highways in the road graph, but dedicated interchange/merge geometry is not implemented. Raised spans are graded arches between their endpoints, not level elevated corridors.
-- Tunnels follow the road graph below the terrain and have portal frames, but the terrain is not excavated; underground road surfaces and vehicles are occluded.
+- Tunnel routes remain connected to pathfinding and vehicle movement, and can be inspected in the underground view. The terrain is not physically excavated; inspection hides surface scenery rather than carving the terrain, and tunnel interiors, lighting, and underground junction architecture remain future work.
 - Bus stops, depots, rail tracks/stations, and metro stations are catalogued, but editable transit lines, train operation, passenger assignment, and passenger-based revenue are not implemented.
 - The active freeform construction scene still relies on grid-shaped entities for several simulation calculations; new systems should account for this adapter boundary.
 - Add focused automated coverage for reducers, save migrations, terrain edits, and construction validation, then establish repeatable browser smoke tests.

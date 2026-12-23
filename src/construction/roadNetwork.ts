@@ -210,6 +210,10 @@ function verticalProfileOffset(fraction: number, start: number, end: number, cen
   return start + (end - start) * t + center * Math.sin(Math.PI * t) ** 2;
 }
 
+export function isTunnelSegment(segment: RoadSegment): boolean {
+  return segment.elevationHeight < -0.05 || segment.elevationStart < -0.05 || segment.elevationEnd < -0.05;
+}
+
 function getSnapElevationOffset(snap: SnapResult, network: RoadNetwork): number {
   if (snap.kind === 'node' && snap.nodeId) {
     return network.nodes[snap.nodeId]?.elevationOffset ?? 0;

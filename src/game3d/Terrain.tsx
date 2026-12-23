@@ -22,6 +22,7 @@ interface TerrainProps {
   season: SeasonKind;
   quality: QualityLevel;
   environment: EnvironmentState;
+  undergroundView?: boolean;
 }
 
 const C_GRASS_LOW = new THREE.Color();
@@ -163,6 +164,7 @@ export const Terrain: React.FC<TerrainProps> = ({
   season,
   quality,
   environment,
+  undergroundView = false,
 }) => {
   const waterRef = useRef<THREE.Mesh>(null);
   const waterGeoRef = useRef<THREE.PlaneGeometry>(null);
@@ -356,7 +358,7 @@ export const Terrain: React.FC<TerrainProps> = ({
   void gridIndexToWorld;
 
   return (
-    <group>
+    <group visible={!undergroundView}>
       {/* 16 Independent Dirty-Updated Sculptable Terrain Chunks */}
       {chunkGeos.map((geo, i) => (
         <mesh key={i} receiveShadow geometry={geo}>

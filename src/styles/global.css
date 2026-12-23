@@ -53,6 +53,28 @@ input {
   z-index: 1;
 }
 
+.underground-view-control {
+  position: absolute;
+  top: 168px;
+  right: 16px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 42, 0.78);
+  color: #e2e8f0;
+  pointer-events: auto;
+  backdrop-filter: blur(10px);
+}
+
+.underground-view-control span {
+  font-size: 0.75rem;
+}
+
 .scene-container.cursor-build canvas {
   cursor: crosshair;
 }

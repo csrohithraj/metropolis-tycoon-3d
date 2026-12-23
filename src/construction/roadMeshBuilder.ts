@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getRoadProfile } from '../data/roadProfiles';
 import { RoadNetwork, RoadNode, RoadSegment, Vec2, Vec3 } from '../types/construction';
 import { normalize2, perpRight } from './geometryMath';
+import { isTunnelSegment } from './roadNetwork';
 
 export interface RoadSegmentGeometries {
   asphaltGeo: THREE.BufferGeometry;
@@ -507,7 +508,7 @@ export function buildRoadSegmentGeometries(
     });
   }
 
-  if (seg.elevationHeight < -0.05 || seg.elevationStart < -0.05 || seg.elevationEnd < -0.05) {
+  if (isTunnelSegment(seg)) {
     const addPortal = (pt: Vec3, tan: Vec2) => {
       const normal = perpRight(tan);
       const rotation = Math.atan2(tan.x, tan.z);
