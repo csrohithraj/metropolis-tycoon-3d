@@ -1,128 +1,125 @@
 # Metropolis Tycoon 3D
 
-A modern, single-player 3D city-building and management simulator inspired by classic urban strategy games, built with free open-source web technologies.
+Metropolis Tycoon 3D is a browser-based, single-player city-building game. Its active game scene uses editable 3D terrain, freeform spline roads, street-aligned plots, and individually placed buildings.
 
-Transform undeveloped coastal valleys, twin rivers, or highland mesas into a bustling metropolis across an expandable **48×48 sculpted 3D world** (2,304 buildable tiles across 9 land sectors).
+## Current features
 
----
+- Procedurally generated worlds with five terrain layouts, configurable water and islands, and playable sizes of 96, 128, or 160 world units.
+- Live terrain sculpting, including raise, lower, smooth, flatten, and level brushes, with undo and redo.
+- Freeform roads ranging from local streets to avenues, boulevards, and highways, with lane-count controls, one-way streets, curve controls, snapping, and bridge-capable segments.
+- One-way highway on-ramps and off-ramps that connect to existing highway segments and participate in the shared road graph.
+- Water crossings receive bridge decks and supports. The road elevation control also builds graded raised spans with piers or subsurface tunnel paths with portal frames; slope checks apply to the resulting path, and elevated/tunnel construction affects cost and upkeep.
+- Individual, rotatable building placement with footprint validation, plus road-aligned plots and growable zoning.
+- City management systems for population, demand, taxes, utilities, budgets, services, research, progression, scenarios, missions, loans, and district policies.
+- Water, environmental simulation, day/night, seasons, weather effects, and animated traffic and citizens. Connected homes and workplaces drive graph-routed vehicle agents; their live road occupancy feeds congestion and flow metrics.
+- Camera presets, gameplay overlays, a construction grid, management dashboard, and settings/help menus.
+- Three local save slots, autosaving, and version 4 saves with migration support for older save formats.
 
-## Key Features
-
-### 3D World, Graphics & Atmosphere
-- **3 Unique Procedural Maps:** *Harbor Bay*, *Twin Rivers*, and *Highland Mesa* with sculpted heightfields, sandy beaches, coastal hills, rivers, instanced pine/broadleaf forests, rock outcrops, horizon mountains, and a distant bay skyline
-- **50+ Distinct Procedural Buildings & Infrastructure:**
-  - **Roads (8 types):** Residential Street, Two-Lane Road, One-Way Street, Signalized Junction, Four-Lane Avenue, Six-Lane Boulevard, Express Highway, and Pedestrian Promenade — click & drag L-shaped roads that **automatically build bridges over water**
-  - **Residential (6 tiers):** Detached House, Suburban Villa, Townhouse Row, Apartment Complex, High-Rise Apartments, and Luxury Residence Spire
-  - **Commercial & Office (8 tiers):** Corner Shop, Bistro & Cafe, Retail Plaza, Mixed-Use Complex, Grand Shopping Mall, Office Block, Glass Office Tower, and Corporate Skyscraper
-  - **Industrial (4 types):** Distribution Warehouse, Light Factory, Logistics Center, and Industrial Complex
-  - **Civic Services (10 types):** Health Clinic, Regional Hospital, Elementary School, City University, Police Station, Fire Station, City Hall, Central Library, City Art Museum, and Grand Stadium
-  - **Utilities (6 types):** Wind Turbine (terrain & wind reactive), Solar Array (weather reactive), Thermal Power Plant, Water Tower, Water Treatment Plant, and Recycling Center
-  - **Public Transit (5 types):** Bus Stop Shelter, Bus Depot, Metro Station, Railway Track, and Grand Rail Terminal
-  - **Landscaping & Landmarks (7 types):** Forest Grove, City Park, Community Playground, Athletic Complex, Fountain Plaza, Waterfront Boardwalk, and Metropolis Spire
-- **PBR Materials & Dynamic Environment:** Procedural Canvas textures (grass, concrete, brick, asphalt, water bump maps, warm/cool glass facades, and emissive night windows), ACES Filmic tone mapping, dynamic **Day / Night Cycle**, **4 Seasons** (Spring/Summer/Autumn/Winter foliage & terrain palettes), and **Dynamic Weather** (Clear, Cloudy, Rain with instanced streaks, Storm with lightning, and Coastal Fog)
-- **Camera Presets & Overlays:** Free orbit/pan/zoom plus Aerial, District, Street, Cinematic Orbit, Focus Building, and Follow Car presets; 11 information overlays (Traffic Flow, Zoning, Districts, Electricity, Water, Pollution, Land Value, Services, Happiness, Transit)
-
-### Simulation, Economy & Gameplay
-- **3 Game Modes:**
-  - **Career Mode:** 6 city progression stages (*Small Settlement → Global Megalopolis*), 12 missions with cash rewards, and a skippable Quick Start guide
-  - **Sandbox Mode:** Adjustable starting treasury, optional unlimited money, all buildings unlocked, and all 9 land sectors unlocked
-  - **Scenario Mode:** 4 standalone challenges (*Coastal Haven*, *Gridlock Rescue*, *Green Renewal*, *Skyline Boom*)
-- **Zoning & Architectural Growth:** Click-and-drag rectangular painting for Low/Med/High Residential, Low/High Commercial, Office, Mixed-Use, Light/Heavy Industrial, and Logistics zones; buildings grow automatically on road-connected lots and visibly upgrade from **Level 1 → Level 3**
-- **Real Road Graph & Traffic AI:** Connected BFS pathfinding between homes, workplaces, shops, depots, and emergency stations; cars, taxis, vans, trucks, buses, and emergency vehicles respect right-hand lanes, congestion slowdowns, and weather speeds
-- **Interconnected Economy & Utilities:** Residential/commercial/industrial/office taxes, tourism revenue, road & rail maintenance, utility/service/transit budget sliders, municipal bonds & loans, real-time electricity/water/waste simulation, and an 8-node **Research Tree**
-- **Districts & Expansion:** Create named districts with custom policies (Eco Policy, Free Transit, Tourism Boost) and purchase additional land across a 3×3 sector grid
-- **Multi-Slot Local Saves:** 3 save slots in `localStorage` with autosave, corruption handling, and automatic **v1 (24×24) → v2 (48×48)** save migration
-
----
+The active freeform game and the earlier grid-based simulation modules coexist. The freeform metrics adapter translates placed buildings into the grid-shaped entities used by existing economy and population systems; freeform roads are tracked in their own connected road network.
 
 ## Controls
 
-### Mouse & Camera
-- **Click & Drag (Roads / Rail):** Lay L-shaped connected segments (auto-bridges over water)
-- **Click & Drag (Zoning / Districts):** Paint rectangular zone or district areas
-- **Left-Click (Select Mode):** Inspect/upgrade/focus/demolish a building, or drag to orbit
-- **Right-Drag (Build Mode):** Orbit the 3D camera
-- **Middle-Drag / `WASD` / Arrow Keys:** Pan across the 48×48 world
-- **Scroll Wheel:** Zoom smoothly from aerial overview to street level
+| Input | Action |
+| --- | --- |
+| Mouse wheel | Zoom |
+| WASD / arrow keys | Pan the camera |
+| Left drag in Select mode | Orbit the camera |
+| Middle drag | Pan the camera |
+| Right drag | Orbit while using construction tools; pan in Select mode |
+| Left-click / drag | Use the selected construction or interaction tool |
+| Road tool | Click a start and end point; use the curve controls for freeform bends |
+| Road elevation slider | At grade, raise the span up to 6 units, or lower it up to 6 units for a tunnel; steep paths are rejected |
+| `R` while building | Rotate by 45 degrees |
+| `Q` / `E` while building | Rotate by -15 / +15 degrees |
+| `V` | Select tool |
+| `B` | Bulldoze tool |
+| `G` | Toggle the construction grid |
+| `T` | Toggle the traffic overlay |
+| `M` | Open or close city management |
+| `Space` | Pause or resume |
+| `1` / `2` / `3` | Set simulation speed to 1x / 2x / 4x |
+| `C` | Reset the camera |
+| `Ctrl+S` / `Cmd+S` | Save the current city |
+| `Ctrl+Z` / `Cmd+Z`, `Ctrl+Y` / `Cmd+Y` | Undo / redo terrain edits |
+| `Esc` | Cancel the current tool or close the active menu |
 
-### Keyboard Shortcuts
-| Key | Action |
-| :--- | :--- |
-| `R` | Rotate building / one-way street |
-| `V` | Select / Inspect tool |
-| `B` | Bulldoze / Demolish tool (50% refund) |
-| `M` | Open City Management Dashboard |
-| `T` | Toggle Traffic Flow overlay |
-| `G` | Toggle construction grid |
-| `Space` | Pause / Resume simulation |
-| `1` / `2` / `3` | Simulation speed `1x` / `2x` / `4x` |
-| `C` | Reset camera |
-| `Ctrl+S` | Save current city |
-| `Esc` | Cancel tool / Close modal / Open menu |
+Some controls are context-sensitive. For example, building rotation and terrain history shortcuts apply only in their relevant modes.
 
----
+New roads default to at-grade construction. Raised/tunnel profile data is stored with the road network inside the existing version 4 save format; older saves load with at-grade profiles.
 
-## Technology Stack
+## Technology
 
-- **React 19** + **TypeScript 5.9**
-- **Vite 8**
-- **Three.js 0.187** + **React Three Fiber 9** + **@react-three/drei 10**
-- **Lucide React** icons
-- **Web Audio API** (procedural SFX, city ambience, and weather-reactive rain)
-- **LocalStorage** (multi-slot versioned saves with v1 migration)
+- React 19 and TypeScript
+- Vite
+- Three.js, React Three Fiber, and Drei
+- Browser local storage for local save slots
 
----
+Dependency versions are pinned in `package-lock.json`.
 
-## Getting Started
+## Setup and development
 
-```bash
+Use a current Node.js release supported by the installed Vite version.
+
+```sh
 git clone https://github.com/csrohithraj/metropolis-tycoon-3d.git
 cd metropolis-tycoon-3d
-npm install
+npm ci
 npm run dev
 ```
 
-### Type Check & Production Build
-```bash
+The local development server is available at the URL printed by Vite.
+
+## Checks and production builds
+
+```sh
 npm run typecheck
 npm run build
 npm run preview
 ```
 
----
+Build the GitHub Pages version with:
 
-## Deployment (GitHub Pages)
+```sh
+npm run build -- --mode github-pages
+```
 
-Configured for automated deployment via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) with Vite `base: '/metropolis-tycoon-3d/'`.
+There is currently no automated test runner or test script in the project.
 
-1. Push changes to `main`.
-2. In GitHub **Settings → Pages**, set **Source** to **GitHub Actions**.
-3. Wait for the **Deploy to GitHub Pages** workflow to finish, then visit:
-   `https://csrohithraj.github.io/metropolis-tycoon-3d/`
+## GitHub Pages
 
----
+The repository includes a GitHub Actions workflow that installs dependencies, runs the type check, builds with the `github-pages` mode, and deploys the generated `dist` directory. Enable GitHub Pages with **GitHub Actions** as the source, then push to `main` or manually run the deployment workflow.
 
-## Project Structure
+## Architecture
 
 ```text
 src/
-├── app/            # GameProvider, pure state reducer, initial state & scenario hydration
-├── components/     # MainMenu, NewGameModal, TopHud, BuildPalette, BuildingInspector,
-│                   # ManagementDashboard, TutorialOverlay, Settings, Help, Pause, Credits
-├── data/           # Constants, 54-item building catalog, maps, stages, missions, research, scenarios
-├── game3d/         # CityScene, Terrain, SkyAndLighting, RoadMesh, BuildingMesh,
-│                   # CityObjects, TrafficAndCitizens, PlacementPreview, GridOverlay, CameraRig, textures
-├── storage/        # Multi-slot v2 localStorage save manager with v1→v2 auto-migration
-├── styles/         # Glassmorphic dark-slate responsive UI stylesheet
-├── systems/        # Terrain heightfield, grid/drag, road graph & BFS, economy, utilities,
-│                   # zoning/growth, districts, population/demand, progression, weather, audio
-├── types/          # Shared TypeScript interfaces
-├── App.tsx
-└── main.tsx
+|-- app/           # Game context, reducer, initial state, and save hydration
+|-- components/    # Menus, HUD, management, settings, help, and gameplay panels
+|-- construction/  # Freeform roads, footprints, plot generation, and metrics adapter
+|-- data/          # Building catalog, maps, missions, research, scenarios, and constants
+|-- game3d/        # Three.js scene, terrain, roads, buildings, interaction, and camera
+|-- storage/       # Local save slots and version migration
+|-- styles/        # Global interface styles
+|-- systems/       # Economy, population, utilities, zoning, districts, weather, and progression
+|-- terrain/       # Heightfield generation, sculpting, and environment simulation
+|-- types/         # Shared game, construction, and terrain types
+|-- App.tsx
+`-- main.tsx
 ```
 
----
+`CityScene` composes the active 3D world. `GameContext` and `gameReducer` own application state and gameplay actions. The construction modules maintain freeform roads and buildings, while the systems modules calculate simulation results. `saveManager` serializes versioned city state and performs migrations.
+
+## Known limitations and next steps
+
+- No automated regression suite is configured; the standard type check and builds are the available project checks.
+- Traffic agents currently use deterministic home-to-work routes on the road graph. Lane changing, traffic queues, signal control, and turn-priority behavior are not simulated; the visible signal masts do not control vehicles.
+- Highway ramps connect to existing highways in the road graph, but dedicated interchange/merge geometry is not implemented. Raised spans are graded arches between their endpoints, not level elevated corridors.
+- Tunnels follow the road graph below the terrain and have portal frames, but the terrain is not excavated; underground road surfaces and vehicles are occluded.
+- Bus stops, depots, rail tracks/stations, and metro stations are catalogued, but editable transit lines, train operation, passenger assignment, and passenger-based revenue are not implemented.
+- The active freeform construction scene still relies on grid-shaped entities for several simulation calculations; new systems should account for this adapter boundary.
+- Add focused automated coverage for reducers, save migrations, terrain edits, and construction validation, then establish repeatable browser smoke tests.
+- Profile representative large worlds on integrated graphics before making further rendering optimizations.
 
 ## License
 
-Free to play, learn from, and modify. Built with open-source tools.
+See the repository for license information.

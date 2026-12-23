@@ -4,10 +4,12 @@ import { useFrame } from '@react-three/fiber';
 import { BUILDING_CATALOG } from '../data/buildings';
 import { getRoadProfile } from '../data/roadProfiles';
 import { getWeatherModifiers } from '../systems/weather';
-import { WeatherKind } from '../types/game';
+import { TrafficMetrics, WeatherKind } from '../types/game';
 import { PlacedBuilding, RoadNetwork } from '../types/construction';
 import { perpRight, pointAtArcFraction } from '../construction/geometryMath';
 import { findSplineRoadPath, SegmentTraversal } from '../construction/roadNetwork';
+
+type LiveTrafficSnapshot = Pick<TrafficMetrics, 'avgFlow' | 'congestedRoads' | 'activeVehicles' | 'roadCongestion'>;
 
 interface TrafficAndCitizensProps {
   roadNetwork: RoadNetwork;
@@ -18,6 +20,7 @@ interface TrafficAndCitizensProps {
   paused?: boolean;
   followVehicleId: number | null;
   onFollowPose?: (pos: THREE.Vector3, dir: THREE.Vector3) => void;
+  onTrafficUpdate?: (snapshot: LiveTrafficSnapshot) => void;
 }
 
 type VehicleKind = 'car' | 'taxi' | 'bus' | 'van' | 'truck' | 'emergency';
@@ -34,6 +37,8 @@ interface SplineVehicleAgent {
   route: SegmentTraversal[];
   stepIndex: number;
   distAlongSeg: number; // 0 .. seg.length
+  repeatRoute: boolean;
+  completed: boolean;
 }
 
 interface CitizenAgent {
@@ -50,6 +55,88 @@ interface CitizenAgent {
 const CAR_COLORS = ['#ef4444', '#3b82f6', '#f8fafc', '#10b981', '#a855f7', '#06b6d4', '#64748b'];
 const CITIZEN_COLORS = ['#f43f5e', '#38bdf8', '#facc15', '#34d399', '#e879f9', '#fb923c'];
 
+function findBuildingRoadRoute(
+  network: RoadNetwork,
+  startNodeIds: string[],
+  endNodeIds: string[]
+): { route: SegmentTraversal[]; startNodeId: string; endNodeId: string; length: number } | null {
+  let best: { route: SegmentTraversal[]; startNodeId: string; endNodeId: string; length: number } | null = null;
+  for (const startNodeId of startNodeIds) {
+    for (const endNodeId of endNodeIds) {
+      const route = findSplineRoadPath(network, startNodeId, endNodeId);
+      if (!route?.length) continue;
+      const length = route.reduce((total, step) => total + (network.segments[step.segmentId]?.length ?? 0), 0);
+      if (!best || length < best.length) best = { route, startNodeId, endNodeId, length };
+    }
+  }
+  return best;
+}
+
+function getBuildingRoadNodes(building: PlacedBuilding, network: RoadNetwork): string[] {
+  const segment = building.connectedRoadId ? network.segments[building.connectedRoadId] : null;
+  if (!segment || segment.type === 'rail_track' || segment.type === 'road_pedestrian') return [];
+  return [segment.nodeA, segment.nodeB].filter((id) => Boolean(network.nodes[id]));
+}
+
+function getRoutePosition(
+  route: SegmentTraversal[],
+  network: RoadNetwork,
+  distance: number
+): { stepIndex: number; distAlongSeg: number } {
+  let remaining = distance;
+  for (let i = 0; i < route.length; i++) {
+    const segment = network.segments[route[i].segmentId];
+    if (!segment) continue;
+    if (remaining < segment.length || i === route.length - 1) {
+      return { stepIndex: i, distAlongSeg: Math.min(remaining, segment.length) };
+    }
+    remaining -= segment.length;
+  }
+  return { stepIndex: 0, distAlongSeg: 0 };
+}
+
+function calculateLiveTrafficSnapshot(
+  vehicles: SplineVehicleAgent[],
+  network: RoadNetwork,
+  weatherCapacityMultiplier: number
+): LiveTrafficSnapshot {
+  const vehiclesBySegment = new Map<string, number>();
+  let activeVehicles = 0;
+  for (const vehicle of vehicles) {
+    if (vehicle.completed) continue;
+    const segmentId = vehicle.route[vehicle.stepIndex]?.segmentId;
+    if (!segmentId || !network.segments[segmentId]) continue;
+    activeVehicles += 1;
+    vehiclesBySegment.set(segmentId, (vehiclesBySegment.get(segmentId) ?? 0) + 1);
+  }
+
+  const roadCongestion: Record<string, number> = {};
+  let weightedFlow = 0;
+  let totalLength = 0;
+  let congestedRoads = 0;
+  for (const segment of Object.values(network.segments)) {
+    const profile = getRoadProfile(segment.type);
+    if (segment.type === 'rail_track' || profile.isPedestrian) continue;
+    const capacity =
+      profile.baseCapacity *
+      (segment.laneCount / Math.max(1, profile.defaultLanes)) *
+      segment.widthScale *
+      Math.max(0.5, weatherCapacityMultiplier);
+    const congestion = Math.min(1, (vehiclesBySegment.get(segment.id) ?? 0) / Math.max(1, capacity));
+    roadCongestion[segment.id] = Number(congestion.toFixed(2));
+    if (congestion >= 0.72) congestedRoads += 1;
+    weightedFlow += (1 - congestion * 0.85) * 100 * segment.length;
+    totalLength += segment.length;
+  }
+
+  return {
+    avgFlow: totalLength > 0 ? Math.round(weightedFlow / totalLength) : 100,
+    congestedRoads,
+    activeVehicles,
+    roadCongestion,
+  };
+}
+
 export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
   roadNetwork,
   buildings,
@@ -59,9 +146,12 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
   paused = false,
   followVehicleId,
   onFollowPose,
+  onTrafficUpdate,
 }) => {
   const vehicleRefs = useRef<Array<THREE.Group | null>>([]);
   const citizenRefs = useRef<Array<THREE.Group | null>>([]);
+  const trafficUpdateElapsed = useRef(1);
+  const lastTrafficSignature = useRef('');
   const tempPos = useMemo(() => new THREE.Vector3(), []);
   const tempDir = useMemo(() => new THREE.Vector3(), []);
 
@@ -69,85 +159,37 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
 
   // Build continuous spline-following vehicle routes via BFS on RoadNetwork
   const vehicles = useMemo<SplineVehicleAgent[]>(() => {
-    const driveableSegs = Object.values(roadNetwork.segments).filter(
-      (s) => s.type !== 'rail_track' && s.type !== 'road_pedestrian' && s.length >= 1.5
-    );
-    if (driveableSegs.length === 0) return [];
+    const homes = buildings
+      .filter((building) => BUILDING_CATALOG[building.type].housing > 0)
+      .map((building) => ({ building, nodes: getBuildingRoadNodes(building, roadNetwork) }))
+      .filter((entry) => entry.nodes.length > 0);
+    const workplaces = buildings
+      .filter((building) => BUILDING_CATALOG[building.type].jobs > 0 && BUILDING_CATALOG[building.type].housing === 0)
+      .map((building) => ({ building, nodes: getBuildingRoadNodes(building, roadNetwork) }))
+      .filter((entry) => entry.nodes.length > 0);
+    if (!homes.length || !workplaces.length) return [];
 
-    // Collect road nodes attached to driveable segments
-    const nodeIdSet = new Set<string>();
-    for (const s of driveableSegs) {
-      nodeIdSet.add(s.nodeA);
-      nodeIdSet.add(s.nodeB);
-    }
-    const allNodeIds = Array.from(nodeIdSet);
-    if (allNodeIds.length < 2) return [];
-
-    // Prefer endpoints near homes, shops, offices, industry & civic services
-    const tripNodeIds: string[] = [];
-    for (const b of buildings) {
-      const def = BUILDING_CATALOG[b.type];
-      if (
-        !b.connectedRoadId ||
-        !(
-          def.category === 'residential' ||
-          def.category === 'commercial' ||
-          def.category === 'industrial' ||
-          def.serviceType === 'transit_bus' ||
-          def.serviceType === 'fire' ||
-          def.serviceType === 'police' ||
-          def.serviceType === 'hospital'
-        )
-      ) {
-        continue;
-      }
-      const seg = roadNetwork.segments[b.connectedRoadId];
-      if (seg && seg.type !== 'rail_track' && seg.type !== 'road_pedestrian') {
-        tripNodeIds.push(seg.nodeA, seg.nodeB);
-      }
-    }
-
-    const endpoints = tripNodeIds.length >= 4 ? tripNodeIds : allNodeIds;
-    const targetCount = Math.min(48, Math.max(4, Math.floor(driveableSegs.length * 1.9)));
+    const residentCapacity = homes.reduce((total, { building }) => {
+      const def = BUILDING_CATALOG[building.type];
+      return total + def.housing * (1 + (building.level - 1) * 0.45);
+    }, 0);
+    const jobCapacity = workplaces.reduce((total, { building }) => {
+      const def = BUILDING_CATALOG[building.type];
+      return total + def.jobs * (1 + (building.level - 1) * 0.45);
+    }, 0);
+    const targetCount = Math.min(48, Math.max(1, Math.ceil(Math.min(residentCapacity, jobCapacity) / 18)));
     const result: SplineVehicleAgent[] = [];
 
     for (let i = 0; i < targetCount; i++) {
-      const startId = endpoints[(i * 5) % endpoints.length];
-      const endId = endpoints[(i * 7 + 3) % endpoints.length];
-      let route = findSplineRoadPath(roadNetwork, startId, endId);
+      const origin = homes[i % homes.length];
+      const destination = workplaces[(i * 3 + Math.floor(i / homes.length)) % workplaces.length];
+      const outbound = findBuildingRoadRoute(roadNetwork, origin.nodes, destination.nodes);
+      if (!outbound) continue;
 
-      // Filter out rail/pedestrian segments if BFS traversed them
-      if (route) {
-        route = route.filter((step) => {
-          const seg = roadNetwork.segments[step.segmentId];
-          return seg && seg.type !== 'rail_track' && seg.type !== 'road_pedestrian';
-        });
-      }
-
-      if (!route || route.length === 0) {
-        // Fallback: ping-pong directly on a valid driveable segment
-        const seg = driveableSegs[i % driveableSegs.length];
-        const profile = getRoadProfile(seg.type);
-        route = profile.isOneWay
-          ? [{ segmentId: seg.id, forward: true }]
-          : [
-              { segmentId: seg.id, forward: true },
-              { segmentId: seg.id, forward: false },
-            ];
-      } else {
-        // Append return leg if none of the route is one-way so cars loop continuously
-        const hasOneWay = route.some((st) => {
-          const s = roadNetwork.segments[st.segmentId];
-          return s && getRoadProfile(s.type).isOneWay;
-        });
-        if (!hasOneWay) {
-          const back = [...route].reverse().map((st) => ({ segmentId: st.segmentId, forward: !st.forward }));
-          route = [...route, ...back];
-        }
-      }
-
-      const firstSeg = roadNetwork.segments[route[0].segmentId];
-      if (!firstSeg) continue;
+      const returnTrip = findBuildingRoadRoute(roadNetwork, [outbound.endNodeId], origin.nodes);
+      const route = returnTrip ? [...outbound.route, ...returnTrip.route] : outbound.route;
+      const repeatRoute = Boolean(returnTrip);
+      const position = getRoutePosition(route, roadNetwork, (outbound.length + (returnTrip?.length ?? 0)) * (i / targetCount));
 
       let kind: VehicleKind = 'car';
       let color = CAR_COLORS[i % CAR_COLORS.length];
@@ -196,8 +238,10 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
         height,
         laneSlot: i % 2,
         route,
-        stepIndex: i % route.length,
-        distAlongSeg: ((i * 3.17) % Math.max(0.5, firstSeg.length)),
+        stepIndex: position.stepIndex,
+        distAlongSeg: position.distAlongSeg,
+        repeatRoute,
+        completed: false,
       });
     }
 
@@ -239,12 +283,16 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
       const v = vehicles[i];
       const grp = vehicleRefs.current[i];
       if (!grp || v.route.length === 0) continue;
+      if (v.completed) {
+        grp.visible = false;
+        continue;
+      }
+      grp.visible = true;
 
       let step = v.route[v.stepIndex];
       let seg = roadNetwork.segments[step.segmentId];
       if (!seg || seg.length < 0.2) {
-        v.stepIndex = (v.stepIndex + 1) % v.route.length;
-        v.distAlongSeg = 0;
+        v.completed = true;
         continue;
       }
 
@@ -256,11 +304,19 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
       v.distAlongSeg += stepDelta * v.baseSpeed * roadSpeedMult * congSlowdown * weatherMult;
       let guard = 0;
       while (v.distAlongSeg >= seg.length && guard < 4) {
+        if (v.stepIndex === v.route.length - 1 && !v.repeatRoute) {
+          v.distAlongSeg = seg.length;
+          v.completed = true;
+          break;
+        }
         v.distAlongSeg -= seg.length;
         v.stepIndex = (v.stepIndex + 1) % v.route.length;
         step = v.route[v.stepIndex];
         seg = roadNetwork.segments[step.segmentId];
-        if (!seg || seg.length < 0.2) break;
+        if (!seg || seg.length < 0.2) {
+          v.completed = true;
+          break;
+        }
         guard += 1;
       }
       if (!seg || seg.length < 0.2) continue;
@@ -307,6 +363,23 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
         c.baseZ + Math.sin(angle) * c.radius
       );
       grp.rotation.y = -angle;
+    }
+
+    if (onTrafficUpdate) {
+      trafficUpdateElapsed.current += delta;
+      if (trafficUpdateElapsed.current >= 1) {
+        trafficUpdateElapsed.current = 0;
+        const snapshot = calculateLiveTrafficSnapshot(vehicles, roadNetwork, weatherMult);
+        const signature = `${snapshot.activeVehicles}:${snapshot.avgFlow}:${snapshot.congestedRoads}:${Object.entries(
+          snapshot.roadCongestion
+        )
+          .map(([id, value]) => `${id}=${value}`)
+          .join(',')}`;
+        if (signature !== lastTrafficSignature.current) {
+          lastTrafficSignature.current = signature;
+          onTrafficUpdate(snapshot);
+        }
+      }
     }
   });
 

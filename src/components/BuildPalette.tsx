@@ -128,7 +128,8 @@ export const BuildPalette: React.FC = () => {
       state.mapId,
       state.unlockedSectors,
       state.money,
-      unlimited
+      unlimited,
+      opts.roadElevation
     );
   })();
 
@@ -297,6 +298,26 @@ export const BuildPalette: React.FC = () => {
               })}
             </div>
           )}
+          {(activeRoadProfile.supportsElevation || activeRoadProfile.supportsTunnel) && (
+            <div className="road-opt-slider">
+              <span>
+                {opts.roadElevation > 0
+                  ? `Elevated +${opts.roadElevation.toFixed(1)}`
+                  : opts.roadElevation < 0
+                    ? `Tunnel ${opts.roadElevation.toFixed(1)}`
+                    : 'At grade'}
+              </span>
+              <input
+                aria-label="Road elevation"
+                type="range"
+                min={-6}
+                max={6}
+                step={0.5}
+                value={opts.roadElevation}
+                onChange={(e) => setConstructionOptions({ roadElevation: Number(e.target.value) })}
+              />
+            </div>
+          )}
           <div className="road-opt-group">
             <button
               className={`road-opt-chip ${opts.snapToAngles ? 'active' : ''}`}
@@ -336,12 +357,20 @@ export const BuildPalette: React.FC = () => {
                 : liveRoadHint?.warning
                   ? liveRoadHint.warning
                   : state.roadDrawStart
-                    ? opts.roadDrawMode === 'curve' && !state.roadDrawControl
-                      ? 'Click curve bend point • Right-click / Esc cancel'
-                      : 'Click end point (cyan node / amber T-junction snap) • Esc cancel'
-                    : opts.roadDrawMode === 'curve'
-                      ? 'Click start → bend → end to draw curved road • Right-drag orbit'
-                      : 'Click start → end to draw road (bridges water automatically!) • Right-drag orbit'
+                    ? activeRoadProfile?.highwayRampDirection
+                      ? activeRoadProfile.highwayRampDirection === 'merge'
+                        ? 'One-way merge: finish on an existing highway • Esc cancels'
+                        : 'One-way exit: start on an existing highway • Esc cancels'
+                      : opts.roadDrawMode === 'curve' && !state.roadDrawControl
+                        ? 'Click curve bend point • Right-click / Esc cancel'
+                        : 'Click end point (cyan node / amber T-junction snap) • Esc cancel'
+                    : activeRoadProfile?.highwayRampDirection
+                      ? activeRoadProfile.highwayRampDirection === 'merge'
+                        ? 'Click city-side start → highway end to build a one-way on-ramp'
+                        : 'Click highway start → city-side end to build a one-way off-ramp'
+                      : opts.roadDrawMode === 'curve'
+                        ? 'Click start → bend → end to draw curved road • Right-drag orbit'
+                        : 'Click start → end to draw road (bridges water automatically!) • Right-drag orbit'
               : liveBuildingHint && !liveBuildingHint.valid
                 ? liveBuildingHint.reason
                 : liveBuildingHint?.warning

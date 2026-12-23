@@ -21,7 +21,7 @@ import {
   updateRoadSegmentInNetwork,
   validateProposedRoad,
 } from '../construction/roadNetwork';
-import { validateBuildingFootprint } from '../construction/footprintValidation';
+import { findNearestRoadForBuilding, validateBuildingFootprint } from '../construction/footprintValidation';
 import { generateUrbanPlots } from '../construction/plotGenerator';
 import {
   buildingsToSyntheticEntities,
@@ -53,6 +53,7 @@ import { getActiveTerrainField, setActiveWaterLevel } from '../terrain/heightfie
 import {
   BuildingTypeId,
   CameraPreset,
+  CityMetrics,
   DistrictPolicies,
   GameMode,
   GameSettings,
@@ -67,6 +68,7 @@ import {
   SimulationSpeed,
   TaxRates,
   ToolMode,
+  TrafficMetrics,
   ZoneType,
 } from '../types/game';
 import { createInitialGameState, hydrateStateFromSave, makeNotification } from './initialState';
@@ -117,6 +119,7 @@ export type GameAction =
   | { type: 'CREATE_DISTRICT'; name: string }
   | { type: 'DELETE_DISTRICT'; districtId: string }
   | { type: 'SET_ACTIVE_DISTRICT'; districtId: string | null }
+  | { type: 'PAINT_DISTRICT_CELLS'; districtId: string; cellKeys: string[] }
   | { type: 'UPDATE_DISTRICT_POLICY'; districtId: string; patch: Partial<DistrictPolicies> }
   | { type: 'SET_TAX_RATE'; key: keyof TaxRates; value: number }
   | { type: 'SET_BUDGET'; key: keyof ServiceBudgets; value: number }
@@ -127,6 +130,10 @@ export type GameAction =
   | { type: 'DISMISS_TUTORIAL' }
   | { type: 'SIMULATION_TICK' }
   | { type: 'SET_SPEED'; speed: SimulationSpeed }
+  | {
+      type: 'UPDATE_LIVE_TRAFFIC';
+      traffic: Pick<TrafficMetrics, 'avgFlow' | 'congestedRoads' | 'activeVehicles' | 'roadCongestion'>;
+    }
   | { type: 'SET_OVERLAY'; overlay: OverlayMode }
   | { type: 'SET_CAMERA_PRESET'; preset: CameraPreset; followVehicleId?: number | null }
   | { type: 'SET_TIME_OF_DAY'; timeOfDay: number }
@@ -152,6 +159,19 @@ function isUnlimited(state: GameState): boolean {
   return state.mode === 'sandbox' && state.sandboxOptions.unlimitedMoney;
 }
 
+function preserveLiveTraffic(metrics: CityMetrics, traffic: TrafficMetrics): CityMetrics {
+  return {
+    ...metrics,
+    traffic: {
+      ...metrics.traffic,
+      avgFlow: traffic.avgFlow,
+      congestedRoads: traffic.congestedRoads,
+      activeVehicles: traffic.activeVehicles,
+      roadCongestion: traffic.roadCongestion,
+    },
+  };
+}
+
 function recalcFreeform(
   state: GameState,
   roadNetwork: RoadNetwork,
@@ -159,7 +179,7 @@ function recalcFreeform(
   advancePopulation = false,
   overrides?: Partial<GameState>
 ) {
-  return calculateFreeformCityMetrics({
+  const metrics = calculateFreeformCityMetrics({
     roadNetwork,
     buildings,
     districts: overrides?.districts ?? state.districts,
@@ -174,6 +194,7 @@ function recalcFreeform(
     advancePopulation,
     environment: overrides?.environment ?? state.environment,
   });
+  return preserveLiveTraffic(metrics, state.metrics.traffic);
 }
 
 function syncPlotBuildingLinks(plots: UrbanPlot[], buildings: PlacedBuilding[]): UrbanPlot[] {
@@ -183,6 +204,14 @@ function syncPlotBuildingLinks(plots: UrbanPlot[], buildings: PlacedBuilding[]):
       return { ...p, buildingId: null };
     }
     return p;
+  });
+}
+
+function reconnectBuildingsToRoads(buildings: PlacedBuilding[], network: RoadNetwork): PlacedBuilding[] {
+  return buildings.map((building) => {
+    if (building.connectedRoadId && network.segments[building.connectedRoadId]) return building;
+    const connectedRoadId = findNearestRoadForBuilding(building.x, building.z, network)?.segmentId ?? null;
+    return (building.connectedRoadId ?? null) === connectedRoadId ? building : { ...building, connectedRoadId };
   });
 }
 
@@ -331,6 +360,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           ),
         };
       }
+      const supportsVerticalConstruction =
+        (def.isRoad || def.isRail) &&
+        Boolean(getRoadProfile(def.id).supportsElevation || getRoadProfile(def.id).supportsTunnel);
       return {
         ...state,
         toolMode: def.isRoad || def.isRail ? 'road_drag' : 'build',
@@ -340,7 +372,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         roadDrawStart: null,
         roadDrawControl: null,
         constructionOptions: def.isRoad || def.isRail
-          ? { ...state.constructionOptions, roadLaneOverride: null }
+          ? {
+              ...state.constructionOptions,
+              roadLaneOverride: null,
+              roadElevation: supportsVerticalConstruction ? state.constructionOptions.roadElevation : 0,
+            }
           : state.constructionOptions,
       };
     }
@@ -421,7 +457,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         state.mapId,
         state.unlockedSectors,
         state.money,
-        isUnlimited(state)
+        isUnlimited(state),
+        opts.roadElevation
       );
 
       if (!validation.valid) {
@@ -445,25 +482,31 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         opts.roadWidthScale,
         opts.roadLaneOverride,
         state.mapId,
-        state.day
+        state.day,
+        opts.roadElevation
       );
 
       if (!addedSegmentId) {
         return { ...state, roadDrawStart: null, roadDrawControl: null };
       }
 
+      const nextBuildings = reconnectBuildingsToRoads(state.buildings, nextNet);
       // Regenerate street-aligned UrbanPlots along updated spline roads while keeping prior zones
       const nextPlots = generateUrbanPlots(
         nextNet,
         state.plots,
-        state.buildings,
+        nextBuildings,
         state.mapId,
         state.unlockedSectors
       );
 
-      const nextMetrics = recalcFreeform(state, nextNet, state.buildings, false);
+      const nextMetrics = recalcFreeform(state, nextNet, nextBuildings, false);
       const nextMoney = state.money - validation.cost;
-      const noteMsg = validation.isBridge
+      const noteMsg = opts.roadElevation < 0
+        ? `Built ${validation.length.toFixed(1)}u tunnel (-$${validation.cost.toLocaleString()}).`
+        : opts.roadElevation > 0
+          ? `Built ${validation.length.toFixed(1)}u elevated road (-$${validation.cost.toLocaleString()}).`
+          : validation.isBridge
         ? `Built ${validation.length.toFixed(1)}u bridge deck (-$${validation.cost.toLocaleString()}).`
         : validation.splitSegmentIds.length > 0
           ? `Connected ${validation.length.toFixed(1)}u ${def.shortName} & formed junction (-$${validation.cost.toLocaleString()}).`
@@ -472,6 +515,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         roadNetwork: nextNet,
+        buildings: nextBuildings,
+        entities: buildingsToSyntheticEntities(nextBuildings),
         plots: nextPlots,
         money: nextMoney,
         totalExpenses: state.totalExpenses + validation.cost,
@@ -481,7 +526,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         tutorialStep: state.tutorialStep === 0 ? 1 : state.tutorialStep,
         notifications: pushNotification(
           state,
-          makeNotification('success', validation.isBridge ? 'Bridge Constructed' : 'Road Constructed', noteMsg)
+          makeNotification(
+            'success',
+            opts.roadElevation < 0 ? 'Tunnel Constructed' : opts.roadElevation > 0 ? 'Elevated Road Constructed' : validation.isBridge ? 'Bridge Constructed' : 'Road Constructed',
+            noteMsg
+          )
         ),
       };
     }
@@ -512,16 +561,13 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       const profile = getRoadProfile(seg.type);
       const refund = Math.round(seg.length * profile.costPerUnit * 0.5);
       const nextNet = removeRoadSegmentFromNetwork(state.roadNetwork, action.segmentId);
+      const nextBuildings = reconnectBuildingsToRoads(state.buildings, nextNet);
       const nextPlots = generateUrbanPlots(
         nextNet,
         state.plots,
-        state.buildings,
+        nextBuildings,
         state.mapId,
         state.unlockedSectors
-      );
-      // Clear stale connectedRoadId references on buildings
-      const nextBuildings = state.buildings.map((b) =>
-        b.connectedRoadId === action.segmentId ? { ...b, connectedRoadId: null } : b
       );
       const nextMetrics = recalcFreeform(state, nextNet, nextBuildings, false);
       const nextMoney = state.money + refund;
@@ -845,15 +891,37 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
     case 'DELETE_DISTRICT': {
       const next = state.districts.filter((d) => d.id !== action.districtId);
+      const nextMetrics = recalcFreeform(state, state.roadNetwork, state.buildings, false, { districts: next });
       return {
         ...state,
         districts: next,
+        metrics: nextMetrics,
         activeDistrictId: state.activeDistrictId === action.districtId ? (next[0]?.id ?? null) : state.activeDistrictId,
       };
     }
 
     case 'SET_ACTIVE_DISTRICT':
       return { ...state, activeDistrictId: action.districtId };
+
+    case 'PAINT_DISTRICT_CELLS': {
+      const paintedCells = new Set(action.cellKeys);
+      if (!paintedCells.size || !state.districts.some((district) => district.id === action.districtId)) {
+        return state;
+      }
+
+      const nextDistricts = state.districts.map((district) => {
+        const cells = district.cells.filter((cell) => !paintedCells.has(cell));
+        if (district.id !== action.districtId) {
+          return cells.length === district.cells.length ? district : { ...district, cells };
+        }
+
+        const assignedCells = new Set(cells);
+        paintedCells.forEach((cell) => assignedCells.add(cell));
+        return { ...district, cells: [...assignedCells] };
+      });
+      const nextMetrics = recalcFreeform(state, state.roadNetwork, state.buildings, false, { districts: nextDistricts });
+      return { ...state, districts: nextDistricts, metrics: nextMetrics };
+    }
 
     case 'UPDATE_DISTRICT_POLICY': {
       const nextDistricts = state.districts.map((d) =>
@@ -1046,7 +1114,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         season: cal.season,
         weather: nextWeather,
       };
-      const nextMetrics = calculateFreeformCityMetrics({
+      const nextMetrics = preserveLiveTraffic(calculateFreeformCityMetrics({
         roadNetwork: state.roadNetwork,
         buildings: dev.buildings,
         districts: state.districts,
@@ -1060,7 +1128,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         unlockedResearch: state.unlockedResearch,
         advancePopulation: true,
         environment: nextEnvironment,
-      });
+      }), state.metrics.traffic);
 
       const { totalIncome, maintenanceCost, netIncome } = nextMetrics.economy;
       let nextMoney = isUnlimited(state)
@@ -1188,6 +1256,15 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
     case 'SET_SPEED':
       return { ...state, speed: action.speed };
+
+    case 'UPDATE_LIVE_TRAFFIC':
+      return {
+        ...state,
+        metrics: {
+          ...state.metrics,
+          traffic: { ...state.metrics.traffic, ...action.traffic },
+        },
+      };
 
     case 'SET_OVERLAY':
       return { ...state, overlayMode: action.overlay };

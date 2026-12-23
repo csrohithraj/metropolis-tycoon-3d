@@ -99,7 +99,8 @@ export const CityScene: React.FC = () => {
       state.mapId,
       state.unlockedSectors,
       state.money,
-      unlimitedMoney
+      unlimitedMoney,
+      state.constructionOptions.roadElevation
     );
   }, [
     isMenu,
@@ -111,6 +112,7 @@ export const CityScene: React.FC = () => {
     snapResult,
     state.constructionOptions.roadWidthScale,
     state.constructionOptions.roadLaneOverride,
+    state.constructionOptions.roadElevation,
     state.roadNetwork,
     state.mapId,
     state.unlockedSectors,
@@ -352,6 +354,11 @@ export const CityScene: React.FC = () => {
           paused={!isMenu && (state.speed === 0 || state.pausedMenuOpen)}
           followVehicleId={isMenu ? null : state.followVehicleId}
           onFollowPose={handleFollowPose}
+          onTrafficUpdate={
+            isMenu
+              ? undefined
+              : (traffic) => dispatch({ type: 'UPDATE_LIVE_TRAFFIC', traffic })
+          }
         />
 
         {/* Continuous Freeform Pointer Interaction */}
@@ -360,14 +367,23 @@ export const CityScene: React.FC = () => {
           showGrid={!isMenu && state.settings.showGrid}
           worldHalf={activeTerrainField.playableHalf}
           toolMode={state.toolMode}
-          mapId={activeMapId}
+          overlayMode={isMenu ? 'none' : state.overlayMode}
+          terrainField={activeTerrainField}
+          terrainVersion={isMenu ? 0 : state.terrainVersion}
           unlockedSectors={state.unlockedSectors}
           buildings={state.buildings}
           roadNetwork={state.roadNetwork}
           plots={state.plots}
+          districts={isMenu ? [] : state.districts}
+          activeDistrictId={isMenu ? null : state.activeDistrictId}
           onHoverWorld={handleHoverWorld}
           onHoverPlot={handleHoverPlot}
           onWorldClick={handleWorldClick}
+          onPaintDistrict={(cellKeys) => {
+            if (state.activeDistrictId) {
+              dispatch({ type: 'PAINT_DISTRICT_CELLS', districtId: state.activeDistrictId, cellKeys });
+            }
+          }}
           onTerrainSculptStart={terrainSculptStart}
           onTerrainSculptMove={terrainSculptMove}
           onTerrainSculptEnd={terrainSculptEnd}
@@ -408,6 +424,7 @@ export const CityScene: React.FC = () => {
         <CameraRig
           screen={state.screen}
           toolMode={state.toolMode}
+          worldHalf={activeTerrainField.playableHalf}
           cameraPreset={state.cameraPreset}
           presetTrigger={state.cameraPresetTrigger}
           resetTrigger={state.cameraResetTrigger}

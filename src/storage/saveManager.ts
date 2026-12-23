@@ -264,6 +264,11 @@ function sanitizeRoadNetwork(raw: unknown, mapId: MapId): RoadNetwork {
       tangents: [],
       arcLengths: [],
       isBridge: Boolean(s.isBridge),
+      elevationHeight:
+        typeof s.elevationHeight === 'number' && Number.isFinite(s.elevationHeight)
+          ? Math.max(-6, Math.min(6, s.elevationHeight))
+          : 0,
+      terrainHeights: [],
       elevationStart: typeof s.elevationStart === 'number' ? s.elevationStart : 0,
       elevationEnd: typeof s.elevationEnd === 'number' ? s.elevationEnd : 0,
       builtDay: typeof s.builtDay === 'number' ? s.builtDay : 1,
@@ -281,7 +286,7 @@ function sanitizeRoadNetwork(raw: unknown, mapId: MapId): RoadNetwork {
 function compactRoadNetworkForSave(network: RoadNetwork): RoadNetwork {
   const segments: Record<string, RoadSegment> = {};
   for (const [id, s] of Object.entries(network.segments)) {
-    segments[id] = { ...s, samples: [], tangents: [], arcLengths: [] };
+    segments[id] = { ...s, samples: [], tangents: [], arcLengths: [], terrainHeights: [] };
   }
   return { nodes: network.nodes, segments };
 }

@@ -15,8 +15,8 @@ import {
   WeatherKind,
   ZoneType,
 } from '../types/game';
-import { PlacedBuilding, RoadNetwork, UrbanPlot } from '../types/construction';
-import { worldToGrid } from '../systems/grid';
+import { PlacedBuilding, RoadNetwork, RoadSegment, UrbanPlot } from '../types/construction';
+import { worldToGridUnbounded } from '../systems/grid';
 import { calculateCityMetrics } from '../systems/population';
 import { sampleTerrainWorld } from '../systems/terrain';
 import { findNearestRoadForBuilding } from './footprintValidation';
@@ -30,7 +30,7 @@ import { getEnvironmentInfrastructureImpact } from '../terrain/environmentSim';
  */
 export function buildingsToSyntheticEntities(buildings: PlacedBuilding[]): PlacedEntity[] {
   return buildings.map((b) => {
-    const cell = worldToGrid(b.x, b.z) ?? { gx: 24, gz: 24 };
+    const cell = worldToGridUnbounded(b.x, b.z);
     const gx = cell.gx;
     const gz = cell.gz;
     const rot = ((((Math.round(b.angle / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3);
@@ -48,6 +48,15 @@ export function buildingsToSyntheticEntities(buildings: PlacedBuilding[]): Place
       isBridge: b.isBridge,
     };
   });
+}
+
+function infrastructureUpkeepMultiplier(segment: RoadSegment): number {
+  return Math.max(
+    segment.isBridge ? 1.35 : 1,
+    segment.elevationHeight > 0.05 ? 1.5 : 1,
+    segment.elevationHeight < -0.05 ? 1.65 : 1,
+    Math.abs(segment.elevationStart) > 0.05 || Math.abs(segment.elevationEnd) > 0.05 ? 1.5 : 1
+  );
 }
 
 export interface FreeformMetricsInput {
@@ -126,48 +135,28 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
     roadConnectedById,
   });
 
-  // Compute exact road upkeep, length-equivalent tile count, and demand-driven per-segment congestion
+  // Live road congestion and vehicle counts come from TrafficAndCitizens.
   let totalLength = 0;
   let totalRoadUpkeep = 0;
   let weightedFlowSum = 0;
-  let congestedCount = 0;
   let roadValue = 0;
   const roadCongestion: Record<string, number> = {};
 
-  const transportBudgetMult = 0.65 + (budgets.transport / 100) * 0.35;
   const envImpact = environment ? getEnvironmentInfrastructureImpact(environment) : null;
-  const envTrafficMult = envImpact ? envImpact.trafficSpeedMult : 1.0;
-  const transitRelief = Math.min(0.45, baseMetrics.traffic.transitCoverage / 180);
-  const cityTripFactor = Math.max(0.15, (baseMetrics.population + baseMetrics.jobs * 0.75) / Math.max(1, segList.length * 14));
 
   for (const seg of segList) {
     const profile = getRoadProfile(seg.type);
     totalLength += seg.length;
-    totalRoadUpkeep += seg.length * profile.upkeepPerUnit * (seg.isBridge ? 1.35 : 1.0);
+    totalRoadUpkeep += seg.length * profile.upkeepPerUnit * infrastructureUpkeepMultiplier(seg);
     roadValue += Math.round(seg.length * profile.costPerUnit);
 
-    // Sum actual trip generation from buildings served by this street segment
-    let segTripWeight = 0;
-    for (const b of buildings) {
-      if (b.connectedRoadId !== seg.id) continue;
-      const bDef = BUILDING_CATALOG[b.type];
-      const lvl = 1 + (b.level - 1) * 0.45;
-      segTripWeight += (bDef.housing * 0.16 + bDef.jobs * 0.22) * lvl;
-    }
-    const segLoad = cityTripFactor * 1.4 + segTripWeight;
-    const capacity = Math.max(
-      8,
-      profile.baseCapacity * (seg.laneCount / Math.max(1, profile.defaultLanes)) * seg.widthScale * transportBudgetMult
-    );
-    const congestion = Math.max(0, Math.min(1, (segLoad * (1 - transitRelief)) / (capacity * envTrafficMult)));
-    roadCongestion[seg.id] = Number(congestion.toFixed(2));
-    if (congestion > 0.65) congestedCount += 1;
-    weightedFlowSum += (1 - congestion * 0.85) * 100 * seg.length;
+    roadCongestion[seg.id] = 0;
+    weightedFlowSum += 100 * seg.length;
   }
 
   for (const rseg of railList) {
     const profile = getRoadProfile(rseg.type);
-    totalRoadUpkeep += rseg.length * profile.upkeepPerUnit;
+    totalRoadUpkeep += rseg.length * profile.upkeepPerUnit * infrastructureUpkeepMultiplier(rseg);
     roadValue += Math.round(rseg.length * profile.costPerUnit);
   }
 
@@ -207,7 +196,8 @@ export function calculateFreeformCityMetrics(input: FreeformMetricsInput): CityM
     traffic: {
       ...baseMetrics.traffic,
       avgFlow,
-      congestedRoads: congestedCount,
+      congestedRoads: 0,
+      activeVehicles: 0,
       roadCongestion,
     },
   };

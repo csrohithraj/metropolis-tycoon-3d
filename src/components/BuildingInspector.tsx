@@ -126,6 +126,9 @@ export const BuildingInspector: React.FC = () => {
                   updateFreeformRoad(roadSeg.id, { type: e.target.value as BuildingTypeId })
                 }
               >
+                {!UPGRADEABLE_ROAD_TYPES.some((roadType) => roadType.id === roadSeg.type) && (
+                  <option value={roadSeg.type}>{profile.name}</option>
+                )}
                 {UPGRADEABLE_ROAD_TYPES.map((rt) => (
                   <option key={rt.id} value={rt.id}>
                     {rt.label}
