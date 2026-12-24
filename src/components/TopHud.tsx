@@ -15,6 +15,7 @@ import {
   Grid,
   HelpCircle,
   Layers,
+  Maximize2,
   Menu,
   Moon,
   Pause,
@@ -63,7 +64,7 @@ const CAMERA_OPTIONS: Array<{ id: CameraPreset; label: string }> = [
   { id: 'follow', label: 'Follow Car' },
 ];
 
-export const TopHud: React.FC = () => {
+export const TopHud: React.FC<{ onToggleImmersive: () => void }> = ({ onToggleImmersive }) => {
   const { state, dispatch, saveGame, setSpeed, updateSettings, resetCamera } = useGame();
   const { metrics } = state;
   const net = metrics.economy.netIncome;
@@ -272,6 +273,15 @@ export const TopHud: React.FC = () => {
         </label>
 
         <div className="hud-actions">
+          <button
+            className="icon-btn"
+            onClick={onToggleImmersive}
+            title="Hide interface (U)"
+            aria-label="Hide interface"
+            aria-keyshortcuts="U"
+          >
+            <Maximize2 size={15} />
+          </button>
           <button
             className={`icon-btn ${state.managementOpen ? 'active' : ''}`}
             onClick={() => dispatch({ type: 'TOGGLE_MANAGEMENT' })}

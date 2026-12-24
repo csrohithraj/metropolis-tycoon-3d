@@ -9,6 +9,7 @@ import {
   ZoneType,
 } from '../types/game';
 import { buildEntityMap, cellKey, hasAdjacentRoad, parseCellKey } from './grid';
+import { buildingHasDemand, getGrowthBuildingId, zoneHasDemand } from './growthRules';
 
 export function computeCityDemand(input: {
   population: number;
@@ -161,17 +162,9 @@ function pickBuildingForZone(
   }
 }
 
-function zoneMatchesDemand(zone: ZoneType, demand: DemandState): boolean {
-  if (zone === 'res_low' || zone === 'res_med' || zone === 'res_high') return demand.residential >= -5;
-  if (zone === 'com_low' || zone === 'com_high' || zone === 'mixed_use') return demand.commercial >= -5;
-  if (zone === 'office') return demand.office >= -5;
-  if (zone === 'ind_light' || zone === 'ind_heavy' || zone === 'ind_logistics') return demand.industrial >= -5;
-  return false;
-}
-
 /**
- * Grows new buildings on empty road-connected zoned tiles AND upgrades mature
- * buildings from Level 1 -> Level 2 -> Level 3 as city land value & demand rise.
+ * Grows empty zoned tiles and upgrades mature buildings when sector demand,
+ * road access, utilities, and city happiness support further development.
  */
 export function runZoneDevelopmentTick(input: {
   entities: PlacedEntity[];
@@ -201,7 +194,7 @@ export function runZoneDevelopmentTick(input: {
       const zone = zones[k];
       if (!zone || zone === 'none') continue;
       if (entityMap.has(k)) continue;
-      if (!zoneMatchesDemand(zone, demand)) continue;
+      if (!zoneHasDemand(zone, demand)) continue;
 
       const [gx, gz] = parseCellKey(k);
       if (!hasAdjacentRoad(gx, gz, entityMap)) continue;
@@ -212,7 +205,7 @@ export function runZoneDevelopmentTick(input: {
       if (!picked) continue;
 
       const newEntity: PlacedEntity = {
-        id: `z_${day}_${gx}_${gz}_${Math.random().toString(36).slice(2, 5)}`,
+        id: getGrowthBuildingId(day, `${gx}_${gz}`),
         type: picked,
         gx,
         gz,
@@ -241,6 +234,7 @@ export function runZoneDevelopmentTick(input: {
       if (e.level >= maxLvl) continue;
       if (day - e.builtDay < upgradeChanceThreshold * e.level) continue;
       if (!hasAdjacentRoad(e.gx, e.gz, entityMap)) continue;
+      if (!buildingHasDemand(e.zonedOrigin, def.category, demand, e.type)) continue;
 
       // Only upgrade if deterministic hash picks it this tick
       const h = (e.gx * 17 + e.gz * 31 + day) % 10;

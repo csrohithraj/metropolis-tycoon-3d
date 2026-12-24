@@ -22,6 +22,7 @@ import { sampleTerrainWorld } from '../systems/terrain';
 import { findNearestRoadForBuilding } from './footprintValidation';
 import { EnvironmentState } from '../types/terrain';
 import { getEnvironmentInfrastructureImpact } from '../terrain/environmentSim';
+import { buildingHasDemand, getGrowthBuildingId, zoneHasDemand } from '../systems/growthRules';
 
 /**
  * Converts a PlacedBuilding[] + RoadNetwork into lightweight synthetic PlacedEntity[]
@@ -302,17 +303,9 @@ function pickBuildingForZone(
   }
 }
 
-function zoneMatchesDemand(zone: ZoneType, demand: DemandState): boolean {
-  if (zone === 'res_low' || zone === 'res_med' || zone === 'res_high') return demand.residential >= -5;
-  if (zone === 'com_low' || zone === 'com_high' || zone === 'mixed_use') return demand.commercial >= -5;
-  if (zone === 'office') return demand.office >= -5;
-  if (zone === 'ind_light' || zone === 'ind_heavy' || zone === 'ind_logistics') return demand.industrial >= -5;
-  return false;
-}
-
 /**
  * Grows footprint-matched, street-facing buildings on empty zoned UrbanPlots
- * and upgrades mature buildings Lv 1 -> 2 -> 3 when city utilities & happiness permit.
+ * and upgrades mature buildings when demand, road access, utilities, and happiness permit.
  */
 export function runFreeformZoneGrowthTick(input: {
   plots: UrbanPlot[];
@@ -352,7 +345,7 @@ export function runFreeformZoneGrowthTick(input: {
       const plot = nextPlots[(startIdx + i) % nextPlots.length];
       if (plot.zone === 'none' || plot.buildingId) continue;
       if (!roadNetwork.segments[plot.roadSegmentId]) continue;
-      if (!zoneMatchesDemand(plot.zone, demand)) continue;
+      if (!zoneHasDemand(plot.zone, demand)) continue;
 
       const picked = pickBuildingForZone(plot.zone, stage, day + i * 3);
       if (!picked) continue;
@@ -366,7 +359,7 @@ export function runFreeformZoneGrowthTick(input: {
       const groundY = Math.max(0.03, sampleTerrainWorld(plot.x, plot.z, mapId).height);
 
       const newBuilding: PlacedBuilding = {
-        id: `zb_${day}_${spawned}_${Math.random().toString(36).slice(2, 6)}`,
+        id: getGrowthBuildingId(day, plot.id),
         type: picked,
         x: plot.x,
         z: plot.z,
@@ -399,7 +392,8 @@ export function runFreeformZoneGrowthTick(input: {
       if (!def?.isZoneGrowable) continue;
       if (b.level >= (def.maxLevel ?? 3)) continue;
       if (day - b.builtDay < threshold * b.level) continue;
-      if (!b.connectedRoadId) continue;
+      if (!b.connectedRoadId || !roadNetwork.segments[b.connectedRoadId]) continue;
+      if (!buildingHasDemand(b.zonedOrigin, def.category, demand, b.type)) continue;
       if ((i * 17 + day) % 10 !== 0 && (i * 17 + day) % 10 !== 3) continue;
 
       nextBuildings[i] = { ...b, level: (b.level + 1) as 1 | 2 | 3, builtAt: Date.now() };

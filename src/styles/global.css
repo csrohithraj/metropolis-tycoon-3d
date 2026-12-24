@@ -196,6 +196,32 @@ input {
   color: #e0f2fe;
 }
 
+.immersive-restore {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-sm);
+  background: var(--bg-glass-strong);
+  color: var(--text-main);
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.immersive-restore:hover,
+.immersive-restore:focus-visible {
+  border-color: var(--border-glow);
+  opacity: 1;
+}
+
 /* === Main Menu === */
 .menu-overlay {
   position: absolute;
