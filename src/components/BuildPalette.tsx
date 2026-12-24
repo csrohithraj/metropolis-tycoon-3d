@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   Building,
   Bus,
+  ChevronDown,
+  ChevronUp,
   Factory,
   Hammer,
   Home,
@@ -93,6 +95,7 @@ export const BuildPalette: React.FC = () => {
     rotateBuild,
   } = useGame();
   const [activeCategory, setActiveCategory] = useState<BuildingCategory>('roads');
+  const [dockCollapsed, setDockCollapsed] = useState(false);
 
   const items = BUILDINGS_BY_CATEGORY[activeCategory];
   const activeBuild = state.selectedBuildType ? BUILDING_CATALOG[state.selectedBuildType] : null;
@@ -170,7 +173,7 @@ export const BuildPalette: React.FC = () => {
   })();
 
   return (
-    <div className="build-dock-wrapper">
+    <div className="build-dock-wrapper" id="construction-dock-wrapper">
       {/* Stage 2 Terrain Sculpting Toolbar */}
       {state.toolMode === 'terrain' && (
         <div className="road-options-bar">
@@ -442,6 +445,19 @@ export const BuildPalette: React.FC = () => {
         </div>
       )}
 
+      {dockCollapsed ? (
+        <button
+          className="build-dock-restore"
+          onClick={() => setDockCollapsed(false)}
+          aria-label="Show construction tools"
+          aria-expanded="false"
+          aria-controls="construction-dock-wrapper"
+        >
+          <Hammer size={14} />
+          <span>Build tools</span>
+          <ChevronUp size={14} />
+        </button>
+      ) : (
       <div className="build-dock">
         {/* Left tool rail */}
         <div className="tool-rail">
@@ -570,7 +586,18 @@ export const BuildPalette: React.FC = () => {
                 })}
           </div>
         </div>
+        <button
+          className="dock-collapse-btn"
+          onClick={() => setDockCollapsed(true)}
+          title="Hide construction palette"
+          aria-label="Hide construction palette"
+          aria-expanded="true"
+          aria-controls="construction-dock-wrapper"
+        >
+          <ChevronDown size={15} />
+        </button>
       </div>
+      )}
     </div>
   );
 };

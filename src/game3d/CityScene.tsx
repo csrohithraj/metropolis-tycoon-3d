@@ -1,9 +1,9 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { useGame } from '../app/GameContext';
 import { createFreeformShowcaseCity } from '../construction/migration';
-import { findSnapPoint, validateProposedRoad } from '../construction/roadNetwork';
+import { findSnapPoint, isTunnelSegment, validateProposedRoad } from '../construction/roadNetwork';
 import { validateBuildingFootprint } from '../construction/footprintValidation';
 import { DEFAULT_WORLD_GEN, createTerrainField } from '../terrain/heightfield';
 import { createInitialEnvironmentState } from '../terrain/environmentSim';
@@ -34,12 +34,17 @@ export const CityScene: React.FC = () => {
     setPlotZone,
   } = useGame();
   const [contextLost, setContextLost] = useState(false);
+  const [undergroundView, setUndergroundView] = useState(false);
   const followPoseRef = useRef<{ pos: THREE.Vector3; dir: THREE.Vector3 } | null>(null);
 
   const menuTerrainField = useMemo(() => createTerrainField(DEFAULT_WORLD_GEN), []);
   const menuEnv = useMemo(() => createInitialEnvironmentState(), []);
   const showcaseCity = useMemo(() => createFreeformShowcaseCity(), []);
   const isMenu = state.screen === 'menu';
+  const undergroundRoadCount = useMemo(
+    () => Object.values(state.roadNetwork.segments).filter(isTunnelSegment).length,
+    [state.roadNetwork]
+  );
   const activeTerrainField = isMenu ? menuTerrainField : terrainField;
   const activeEnvironment = isMenu ? menuEnv : state.environment;
   const activeRoadNetwork = isMenu ? showcaseCity.roadNetwork : state.roadNetwork;
@@ -51,6 +56,10 @@ export const CityScene: React.FC = () => {
   const activeSeason = isMenu ? 'summer' : state.settings.season;
   const nightFactor = computeNightFactor(activeTime);
   const unlimitedMoney = state.mode === 'sandbox' && state.sandboxOptions.unlimitedMoney;
+
+  useEffect(() => {
+    if (isMenu || undergroundRoadCount === 0) setUndergroundView(false);
+  }, [isMenu, undergroundRoadCount]);
 
   const selectedBuilding = useMemo(
     () => state.buildings.find((b) => b.id === state.selectedEntityId) ?? null,
@@ -274,9 +283,9 @@ export const CityScene: React.FC = () => {
   return (
     <div
       className={`scene-container ${
-        state.screen === 'playing' && state.toolMode === 'bulldoze'
+        state.screen === 'playing' && !undergroundView && state.toolMode === 'bulldoze'
           ? 'cursor-bulldoze'
-          : state.screen === 'playing' &&
+          : state.screen === 'playing' && !undergroundView &&
               (state.toolMode === 'build' || state.toolMode === 'road_drag' || state.toolMode === 'zone' || state.toolMode === 'district' || state.toolMode === 'terrain')
             ? 'cursor-build'
             : ''
@@ -313,6 +322,7 @@ export const CityScene: React.FC = () => {
           season={activeSeason}
           quality={state.settings.quality}
           environment={activeEnvironment}
+          undergroundView={undergroundView && !isMenu}
         />
 
         {/* Stage 1 Freeform Continuous Spline Roads + Stage 2 Wet Asphalt Sheen */}
@@ -323,18 +333,21 @@ export const CityScene: React.FC = () => {
           overlayMode={isMenu ? 'none' : state.overlayMode}
           roadCongestion={isMenu ? {} : state.metrics.traffic.roadCongestion}
           wetness={activeEnvironment.wetness}
+          undergroundView={undergroundView && !isMenu}
         />
 
         {/* Stage 1 Individual Footprint Buildings w/ Deep Terrain Foundations */}
-        <FreeformBuildings
-          buildings={activeBuildings}
-          nightFactor={nightFactor}
-          selectedBuildingId={isMenu ? null : state.selectedEntityId}
-          overlayMode={isMenu ? 'none' : state.overlayMode}
-        />
+        {!undergroundView && (
+          <FreeformBuildings
+            buildings={activeBuildings}
+            nightFactor={nightFactor}
+            selectedBuildingId={isMenu ? null : state.selectedEntityId}
+            overlayMode={isMenu ? 'none' : state.overlayMode}
+          />
+        )}
 
         {/* Stage 1 Street-Aligned Urban Plots */}
-        {!isMenu && (
+        {!isMenu && !undergroundView && (
           <FreeformPlots
             plots={activePlots}
             toolMode={state.toolMode}
@@ -354,6 +367,7 @@ export const CityScene: React.FC = () => {
           paused={!isMenu && (state.speed === 0 || state.pausedMenuOpen)}
           followVehicleId={isMenu ? null : state.followVehicleId}
           onFollowPose={handleFollowPose}
+          undergroundView={undergroundView && !isMenu}
           onTrafficUpdate={
             isMenu
               ? undefined
@@ -362,39 +376,41 @@ export const CityScene: React.FC = () => {
         />
 
         {/* Continuous Freeform Pointer Interaction */}
-        <FreeformInteraction
-          enabled={!isMenu && !state.pausedMenuOpen}
-          showGrid={!isMenu && state.settings.showGrid}
-          worldHalf={activeTerrainField.playableHalf}
-          toolMode={state.toolMode}
-          overlayMode={isMenu ? 'none' : state.overlayMode}
-          terrainField={activeTerrainField}
-          terrainVersion={isMenu ? 0 : state.terrainVersion}
-          unlockedSectors={state.unlockedSectors}
-          buildings={state.buildings}
-          roadNetwork={state.roadNetwork}
-          plots={state.plots}
-          districts={isMenu ? [] : state.districts}
-          activeDistrictId={isMenu ? null : state.activeDistrictId}
-          onHoverWorld={handleHoverWorld}
-          onHoverPlot={handleHoverPlot}
-          onWorldClick={handleWorldClick}
-          onPaintDistrict={(cellKeys) => {
-            if (state.activeDistrictId) {
-              dispatch({ type: 'PAINT_DISTRICT_CELLS', districtId: state.activeDistrictId, cellKeys });
-            }
-          }}
-          onTerrainSculptStart={terrainSculptStart}
-          onTerrainSculptMove={terrainSculptMove}
-          onTerrainSculptEnd={terrainSculptEnd}
-          onPlotZone={setPlotZone}
-          onSelectBuilding={(id) => dispatch({ type: 'SELECT_ENTITY', entityId: id })}
-          onSelectRoad={(id) => dispatch({ type: 'SELECT_ROAD_SEGMENT', segmentId: id })}
-          onRightClickCancel={handleRightClickCancel}
-        />
+        {!undergroundView && (
+          <FreeformInteraction
+            enabled={!isMenu && !state.pausedMenuOpen}
+            showGrid={!isMenu && state.settings.showGrid}
+            worldHalf={activeTerrainField.playableHalf}
+            toolMode={state.toolMode}
+            overlayMode={isMenu ? 'none' : state.overlayMode}
+            terrainField={activeTerrainField}
+            terrainVersion={isMenu ? 0 : state.terrainVersion}
+            unlockedSectors={state.unlockedSectors}
+            buildings={state.buildings}
+            roadNetwork={state.roadNetwork}
+            plots={state.plots}
+            districts={isMenu ? [] : state.districts}
+            activeDistrictId={isMenu ? null : state.activeDistrictId}
+            onHoverWorld={handleHoverWorld}
+            onHoverPlot={handleHoverPlot}
+            onWorldClick={handleWorldClick}
+            onPaintDistrict={(cellKeys) => {
+              if (state.activeDistrictId) {
+                dispatch({ type: 'PAINT_DISTRICT_CELLS', districtId: state.activeDistrictId, cellKeys });
+              }
+            }}
+            onTerrainSculptStart={terrainSculptStart}
+            onTerrainSculptMove={terrainSculptMove}
+            onTerrainSculptEnd={terrainSculptEnd}
+            onPlotZone={setPlotZone}
+            onSelectBuilding={(id) => dispatch({ type: 'SELECT_ENTITY', entityId: id })}
+            onSelectRoad={(id) => dispatch({ type: 'SELECT_ROAD_SEGMENT', segmentId: id })}
+            onRightClickCancel={handleRightClickCancel}
+          />
+        )}
 
         {/* Stage 2 Live Terrain Sculpting Brush Preview */}
-        {!isMenu && !state.pausedMenuOpen && (
+        {!isMenu && !undergroundView && !state.pausedMenuOpen && (
           <TerrainBrushPreview
             visible={state.toolMode === 'terrain'}
             point={state.hoveredWorldPoint}
@@ -404,7 +420,7 @@ export const CityScene: React.FC = () => {
         )}
 
         {/* Live Road Spline & Building Footprint Ghost Previews */}
-        {!isMenu && !state.pausedMenuOpen && (
+        {!isMenu && !undergroundView && !state.pausedMenuOpen && (
           <FreeformPreview
             toolMode={state.toolMode}
             selectedBuildType={state.selectedBuildType}
@@ -432,6 +448,22 @@ export const CityScene: React.FC = () => {
           followPoseRef={followPoseRef}
         />
       </Canvas>
+      {!isMenu && undergroundRoadCount > 0 && (
+        <div className="underground-view-control">
+          {undergroundView && (
+            <span>
+              Underground inspection · {undergroundRoadCount} tunnel {undergroundRoadCount === 1 ? 'segment' : 'segments'} · cyan to violet indicates depth
+            </span>
+          )}
+          <button
+            className={`btn btn-sm ${undergroundView ? 'btn-primary' : 'btn-glass'}`}
+            onClick={() => setUndergroundView((visible) => !visible)}
+            aria-pressed={undergroundView}
+          >
+            {undergroundView ? 'Return to surface' : `View underground (${undergroundRoadCount})`}
+          </button>
+        </div>
+      )}
     </div>
   );
 };

@@ -9,6 +9,7 @@ import {
   JunctionGeometries,
   RoadSegmentGeometries,
 } from '../construction/roadMeshBuilder';
+import { isTunnelSegment } from '../construction/roadNetwork';
 import { getSharedTextures } from './textures';
 
 interface FreeformRoadsProps {
@@ -18,6 +19,7 @@ interface FreeformRoadsProps {
   overlayMode: OverlayMode;
   roadCongestion: Record<string, number>;
   wetness?: number;
+  undergroundView?: boolean;
 }
 
 function getTrafficOverlayColor(congestion: number, fallback: string): string {
@@ -35,14 +37,23 @@ const BuiltSegmentMeshes: React.FC<{
   congestion: number;
   asphaltMap: THREE.CanvasTexture;
   wetness: number;
-}> = React.memo(({ seg, geo, selected, overlayMode, congestion, asphaltMap, wetness }) => {
+  undergroundView: boolean;
+}> = React.memo(({ seg, geo, selected, overlayMode, congestion, asphaltMap, wetness, undergroundView }) => {
   const profile = getRoadProfile(seg.type);
   const isRail = seg.type === 'rail_track';
+  const undergroundDepth = Math.max(
+    Math.abs(seg.elevationHeight),
+    Math.abs(seg.elevationStart),
+    Math.abs(seg.elevationEnd)
+  );
+  const undergroundColor = undergroundDepth >= 4 ? '#c084fc' : undergroundDepth >= 2 ? '#38bdf8' : '#2dd4bf';
   const baseAsphalt = selected
     ? '#38bdf8'
-    : overlayMode === 'traffic' && !isRail
-      ? getTrafficOverlayColor(congestion, '#22c55e')
-      : profile.asphaltColor;
+    : undergroundView
+      ? undergroundColor
+      : overlayMode === 'traffic' && !isRail
+        ? getTrafficOverlayColor(congestion, '#22c55e')
+        : profile.asphaltColor;
   const asphaltRough = isRail ? 0.92 : profile.isPedestrian ? Math.max(0.45, 0.86 - wetness * 0.35) : Math.max(0.24, 0.88 - wetness * 0.62);
   const asphaltMetal = isRail ? 0.18 : 0.04 + wetness * 0.22;
 
@@ -52,7 +63,7 @@ const BuiltSegmentMeshes: React.FC<{
       <mesh geometry={geo.asphaltGeo} receiveShadow>
         <meshStandardMaterial
           color={baseAsphalt}
-          map={overlayMode === 'traffic' || selected || profile.isPedestrian ? undefined : asphaltMap}
+          map={overlayMode === 'traffic' || selected || profile.isPedestrian || undergroundView ? undefined : asphaltMap}
           roughness={asphaltRough}
           metalness={asphaltMetal}
           emissive={selected ? '#0ea5e9' : '#000000'}
@@ -152,8 +163,24 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
   overlayMode,
   roadCongestion,
   wetness = 0,
+  undergroundView = false,
 }) => {
   const textures = useMemo(() => getSharedTextures(), []);
+
+  const visibleNetwork = useMemo<RoadNetwork>(() => {
+    if (!undergroundView) return network;
+    const segments: RoadNetwork['segments'] = {};
+    for (const segment of Object.values(network.segments)) {
+      if (isTunnelSegment(segment)) segments[segment.id] = segment;
+    }
+    const tunnelSegmentIds = new Set(Object.keys(segments));
+    const nodes: RoadNetwork['nodes'] = {};
+    for (const node of Object.values(network.nodes)) {
+      const segmentIds = node.segmentIds.filter((id) => tunnelSegmentIds.has(id));
+      if (segmentIds.length > 0) nodes[node.id] = { ...node, segmentIds };
+    }
+    return { nodes, segments };
+  }, [network, undergroundView]);
 
   const built = useMemo(() => {
     const segEntries: Array<{ seg: RoadSegment; geo: RoadSegmentGeometries }> = [];
@@ -175,8 +202,8 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
     const trunkOffset = new THREE.Matrix4().makeTranslation(0, 0.28, 0);
     const crownOffset = new THREE.Matrix4().makeTranslation(0, 0.68, 0);
 
-    for (const seg of Object.values(network.segments)) {
-      const geo = buildRoadSegmentGeometries(seg, network);
+    for (const seg of Object.values(visibleNetwork.segments)) {
+      const geo = buildRoadSegmentGeometries(seg, visibleNetwork);
       segEntries.push({ seg, geo });
 
       for (const m of geo.lamps) {
@@ -194,8 +221,8 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       allOneWayArrows.push(...geo.oneWayArrows);
     }
 
-    for (const node of Object.values(network.nodes)) {
-      const jgeo = buildJunctionGeometries(node, network);
+    for (const node of Object.values(visibleNetwork.nodes)) {
+      const jgeo = buildJunctionGeometries(node, visibleNetwork);
       if (jgeo) {
         juncEntries.push({ id: node.id, geo: jgeo });
         allSignals.push(...jgeo.signalPositions);
@@ -216,7 +243,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
       allOneWayArrows,
       allSignals,
     };
-  }, [network]);
+  }, [visibleNetwork]);
 
   useEffect(() => {
     return () => {
@@ -323,6 +350,7 @@ export const FreeformRoads: React.FC<FreeformRoadsProps> = ({
           congestion={roadCongestion[seg.id] ?? 0}
           asphaltMap={textures.asphalt}
           wetness={wetness}
+          undergroundView={undergroundView}
         />
       ))}
 

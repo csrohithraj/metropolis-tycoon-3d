@@ -27,11 +27,12 @@ export const HowToPlayModal: React.FC = () => {
           <div className="help-block">
             <h4><Mouse size={15} /> Construction &amp; Camera</h4>
             <ul>
-              <li><strong>Click &amp; Drag (Roads / Rail):</strong> Draws crisp L-shaped roads and automatically forms bridges over water!</li>
-              <li><strong>Click &amp; Drag (Zoning / Districts):</strong> Paints rectangular zones or district boundaries.</li>
-              <li><strong>Right-Drag (Build Mode) / Left-Drag (Select Mode):</strong> Smoothly orbit the 3D camera.</li>
-              <li><strong>Middle-Drag / WASD / Arrow Keys:</strong> Pan across the 48×48 world.</li>
-              <li><strong>Scroll Wheel:</strong> Zoom from aerial overview down to street level.</li>
+              <li><strong>Roads:</strong> Click a start point, then an end point. Choose Curve for a third bend-point click; right-click or Esc cancels a pending road.</li>
+              <li><strong>Zoning:</strong> Click or drag across roadside plots. Choose the zone type first; use De-zone to remove a zone.</li>
+              <li><strong>Districts:</strong> Drag a rectangle to assign cells to the selected district.</li>
+              <li><strong>Orbit:</strong> Right-drag while using construction tools; left-drag in Select mode. Middle-drag pans in either mode.</li>
+              <li><strong>Explore:</strong> Scroll to zoom; use WASD or arrow keys to pan. Click empty ground in Select mode to clear selection.</li>
+              <li><strong>Placement:</strong> Follow the colored preview and cost/validity hint before placing; red previews explain why placement is blocked.</li>
             </ul>
           </div>
 
@@ -53,13 +54,14 @@ export const HowToPlayModal: React.FC = () => {
           </div>
 
           <div className="help-block">
-            <h4><Sparkles size={15} /> City Growth Tips</h4>
+            <h4><Sparkles size={15} /> Your first neighborhood</h4>
             <ul>
-              <li>Connect <strong>Power</strong> (Wind/Solar/Plant) and <strong>Water</strong> early so zoned buildings grow smoothly.</li>
+              <li>Draw a short street, then zone a few roadside plots as <strong>Residential</strong>.</li>
+              <li>Add a <strong>Wind Turbine</strong> and <strong>Water Tower</strong> or pump; homes need both utilities to develop.</li>
+              <li>Keep the simulation running. Residents arrive when housing, jobs, road access, and services support growth.</li>
               <li>Watch the <strong>R / C / I / O demand bars</strong> in the top HUD to balance housing and jobs.</li>
-              <li>Keep <strong>heavy industry</strong> downwind and plant forests/parks near homes to lift land value.</li>
-              <li>Upgrade roads to avenues/boulevards and add <strong>Bus, Metro &amp; Rail</strong> to stop congestion.</li>
-              <li>Unlock additional land sectors in <strong>Management → Districts</strong> as your skyline expands!</li>
+              <li>Check <strong>Management → Economy</strong> before expanding; roads and services have ongoing costs.</li>
+              <li>Keep industry away from homes, and add parks or services as your neighborhoods grow.</li>
             </ul>
           </div>
         </div>

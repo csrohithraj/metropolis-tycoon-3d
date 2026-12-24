@@ -7,7 +7,7 @@ import { getWeatherModifiers } from '../systems/weather';
 import { TrafficMetrics, WeatherKind } from '../types/game';
 import { PlacedBuilding, RoadNetwork } from '../types/construction';
 import { perpRight, pointAtArcFraction } from '../construction/geometryMath';
-import { findSplineRoadPath, SegmentTraversal } from '../construction/roadNetwork';
+import { findSplineRoadPath, isTunnelSegment, SegmentTraversal } from '../construction/roadNetwork';
 
 type LiveTrafficSnapshot = Pick<TrafficMetrics, 'avgFlow' | 'congestedRoads' | 'activeVehicles' | 'roadCongestion'>;
 
@@ -21,6 +21,7 @@ interface TrafficAndCitizensProps {
   followVehicleId: number | null;
   onFollowPose?: (pos: THREE.Vector3, dir: THREE.Vector3) => void;
   onTrafficUpdate?: (snapshot: LiveTrafficSnapshot) => void;
+  undergroundView?: boolean;
 }
 
 type VehicleKind = 'car' | 'taxi' | 'bus' | 'van' | 'truck' | 'emergency';
@@ -147,6 +148,7 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
   followVehicleId,
   onFollowPose,
   onTrafficUpdate,
+  undergroundView = false,
 }) => {
   const vehicleRefs = useRef<Array<THREE.Group | null>>([]);
   const citizenRefs = useRef<Array<THREE.Group | null>>([]);
@@ -295,6 +297,8 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
         v.completed = true;
         continue;
       }
+      const tunnelVisible = !undergroundView || isTunnelSegment(seg);
+      grp.visible = tunnelVisible;
 
       const profile = getRoadProfile(seg.type);
       const cong = roadCongestion[seg.id] ?? 0;
@@ -345,7 +349,7 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
       grp.position.set(px, py, pz);
       grp.rotation.y = Math.atan2(dirX, dirZ);
 
-      if (followVehicleId === v.id && onFollowPose) {
+      if (tunnelVisible && followVehicleId === v.id && onFollowPose) {
         tempPos.set(px, py + 0.28, pz);
         tempDir.set(dirX, 0, dirZ);
         onFollowPose(tempPos, tempDir);
@@ -356,6 +360,8 @@ export const TrafficAndCitizens: React.FC<TrafficAndCitizensProps> = ({
       const c = citizens[i];
       const grp = citizenRefs.current[i];
       if (!grp) continue;
+      grp.visible = !undergroundView;
+      if (undergroundView) continue;
       const angle = clock.elapsedTime * c.speed + c.phase;
       grp.position.set(
         c.baseX + Math.cos(angle) * c.radius,
