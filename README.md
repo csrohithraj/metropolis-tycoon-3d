@@ -12,7 +12,7 @@ Metropolis Tycoon 3D is a browser-based, single-player city-building game. Its a
 - Individual, rotatable building placement with footprint validation, plus road-aligned plots and growable zoning.
 - City management systems for population, demand, taxes, utilities, budgets, services, research, progression, scenarios, missions, loans, and district policies.
 - Water, environmental simulation, day/night, seasons, weather effects, and animated traffic and citizens. Connected homes and workplaces drive graph-routed vehicle agents; their live road occupancy feeds congestion and flow metrics.
-- Camera presets, gameplay overlays, a construction grid, management dashboard, and settings/help menus.
+- Camera presets, gameplay overlays, a construction grid, management dashboard, and settings/help menus. The construction palette can be folded away for a clearer city view and restored without changing the active tool.
 - Three local save slots, autosaving, and version 4 saves with migration support for older save formats.
 
 The active freeform game and the earlier grid-based simulation modules coexist. The freeform metrics adapter translates placed buildings into the grid-shaped entities used by existing economy and population systems; freeform roads are tracked in their own connected road network.
@@ -26,8 +26,11 @@ The active freeform game and the earlier grid-based simulation modules coexist. 
 | Left drag in Select mode | Orbit the camera |
 | Middle drag | Pan the camera |
 | Right drag | Orbit while using construction tools; pan in Select mode |
-| Left-click / drag | Use the selected construction or interaction tool |
-| Road tool | Click a start and end point; use the curve controls for freeform bends |
+| Road tool | Click a start point and an end point; Curve mode adds a bend-point click |
+| Right-click / `Esc` while drawing | Cancel the pending road |
+| Zoning tool | Click or drag across roadside plots to paint the selected zone |
+| Select tool | Click a building or road to inspect it; click empty ground to clear selection |
+| Red construction preview | Placement is blocked; read the nearby hint for the reason |
 | Road elevation slider | At grade, raise the span up to 6 units, or lower it up to 6 units for a tunnel; steep paths are rejected |
 | `R` while building | Rotate by 45 degrees |
 | `Q` / `E` while building | Rotate by -15 / +15 degrees |
@@ -44,6 +47,8 @@ The active freeform game and the earlier grid-based simulation modules coexist. 
 | `Esc` | Cancel the current tool or close the active menu |
 
 Some controls are context-sensitive. For example, building rotation and terrain history shortcuts apply only in their relevant modes.
+
+The in-game **How to Play** panel explains the camera gestures, road drawing sequence, zoning, placement previews, and keyboard shortcuts. Use the construction palette’s down-chevron to temporarily clear more of the city view; the Build tools button restores it.
 
 New roads default to at-grade construction. Raised/tunnel profile data is stored with the road network inside the existing version 4 save format; older saves load with at-grade profiles.
 
